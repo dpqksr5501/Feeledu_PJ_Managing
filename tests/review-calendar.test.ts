@@ -6,8 +6,24 @@ import {
   exportSnapshot,
   importSnapshotIntoEmptyDatabase,
 } from "../server/snapshot.ts";
-import { calendarPeriod } from "../shared/time.ts";
+import { calendarPeriod, relativePeriodLabel } from "../shared/time.ts";
 import { toShiftInstant } from "../src/admin/shift-form-time.ts";
+
+test("relative week and month labels follow the selected period across year and leap-day boundaries", () => {
+  const today = "2027-01-01";
+  expect(relativePeriodLabel("2026-12-28", "week", 1, today)).toBe("이번 주");
+  expect(relativePeriodLabel("2027-01-03", "week", 0, today)).toBe("다음 주");
+  expect(relativePeriodLabel("2026-12-22", "week", 1, today)).toBe("지난주");
+  expect(relativePeriodLabel("2026-12-14", "week", 1, today)).toBe("2주 전");
+  expect(relativePeriodLabel("2027-01-11", "week", 1, today)).toBe("2주 후");
+  expect(relativePeriodLabel("2026-12-31", "month", 1, today)).toBe("지난달");
+  expect(relativePeriodLabel("2028-02-29", "month", 0, "2028-01-31")).toBe(
+    "다음 달",
+  );
+  expect(relativePeriodLabel("2028-02-29", "month", 1, today)).toBe(
+    "13개월 후",
+  );
+});
 
 test("review evidence survives correction and restore; stale and concurrent approvals cannot close a different shift", async () => {
   const f = await fixture(),

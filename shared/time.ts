@@ -54,6 +54,26 @@ export function calendarPeriod(
   return { from, to: addDays(first.toISOString().slice(0, 10), -1) };
 }
 
+export function relativePeriodLabel(
+  date: string,
+  mode: "week" | "month",
+  startsOn: number,
+  today: string,
+) {
+  const monthIndex = (value: string) =>
+    Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7));
+  const offset =
+    mode === "week"
+      ? (dayStart(weekStart(date, startsOn)) -
+          dayStart(weekStart(today, startsOn))) /
+        (7 * 86400000)
+      : monthIndex(date) - monthIndex(today);
+  if (offset === 0) return mode === "week" ? "이번 주" : "이번 달";
+  if (offset === -1) return mode === "week" ? "지난주" : "지난달";
+  if (offset === 1) return mode === "week" ? "다음 주" : "다음 달";
+  return `${Math.abs(offset)}${mode === "week" ? "주" : "개월"} ${offset < 0 ? "전" : "후"}`;
+}
+
 export function duration(seconds: number) {
   if (seconds > 0 && seconds < 60) return "1분 미만";
   const minutes = Math.floor(seconds / 60),

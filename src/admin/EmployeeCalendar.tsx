@@ -11,6 +11,7 @@ import {
 import { useAdmin } from "./context.tsx";
 import { useAdminDetail } from "./useAdminDetail.ts";
 import { Alert, Loading } from "../ui.tsx";
+import PeriodNavigation from "./PeriodNavigation.tsx";
 
 export default function EmployeeCalendar({
   id,
@@ -72,36 +73,24 @@ export default function EmployeeCalendar({
             {m === "week" ? "주간" : "월간"}
           </button>
         ))}
-        <button
-          className="text-button"
-          onClick={() => {
+      </div>
+      <div className="calendar-nav">
+        <PeriodNavigation
+          mode={mode}
+          from={period.from}
+          to={period.to}
+          startsOn={startsOn}
+          onMove={move}
+          onCurrent={() => {
             setDate(seoulDate());
             setSelected("");
           }}
-        >
-          {mode === "week" ? "이번 주" : "이번 달"}
-        </button>
-      </div>
-      <div className="calendar-nav">
-        <button
-          className="icon-button"
-          aria-label="이전 기간"
-          onClick={() => move(-1)}
-        >
-          ‹
-        </button>
+        />
         <strong>
           {mode === "week"
             ? period.from + " ~ " + period.to
             : period.from.slice(0, 7).replace("-", "년 ") + "월"}
         </strong>
-        <button
-          className="icon-button"
-          aria-label="다음 기간"
-          onClick={() => move(1)}
-        >
-          ›
-        </button>
       </div>
       {error && (
         <Alert kind="error">

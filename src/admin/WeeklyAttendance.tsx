@@ -24,6 +24,7 @@ import {
   seoulDate,
   weekday,
   weekStart,
+  relativePeriodLabel,
 } from "../../shared/time.ts";
 import { api, ApiError, download } from "../api.ts";
 import { Alert, Empty, Help, Loading, Modal } from "../ui.tsx";
@@ -134,7 +135,7 @@ export default function WeeklyAttendance({
         )}
       </>
     );
-  const today = seoulDate(week.generatedAt);
+  const today = seoulDate();
   const current = week.from === weekStart(today, week.weekStartsOn);
   const people = week.employees.filter(
     (e) =>
@@ -300,8 +301,12 @@ export default function WeeklyAttendance({
         <div>
           <h2>주간 근무</h2>
           <p>
+            {relativePeriodLabel(week.from, "week", week.weekStartsOn, today)} ·{" "}
             {week.from.replaceAll("-", ".")} <span>—</span>{" "}
-            {week.to.slice(5).replace("-", ".")}
+            {(week.from.slice(0, 4) === week.to.slice(0, 4)
+              ? week.to.slice(5)
+              : week.to
+            ).replaceAll("-", ".")}
           </p>
         </div>
         <div className="attendance-week-controls">
@@ -333,7 +338,7 @@ export default function WeeklyAttendance({
             disabled={current && !anchor}
             onClick={() => setAnchor("")}
           >
-            이번 주
+            이번 주로
           </button>
         </div>
       </div>

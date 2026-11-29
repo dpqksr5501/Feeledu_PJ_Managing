@@ -1,5 +1,7 @@
 :root {
-  font-family: Inter, "Segoe UI", "Malgun Gothic", sans-serif;
+  font-family:
+    Inter, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo",
+    "Noto Sans CJK KR", "Noto Sans KR", sans-serif;
   color: #363636;
   background: #f6f6f6;
   font-synthesis: none;
@@ -1787,10 +1789,14 @@ td strong {
     width: 98px;
   }
   .period-control {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+    width: 100%;
     gap: 5px;
   }
   .period-control input {
-    width: 116px;
+    width: 100%;
+    min-width: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

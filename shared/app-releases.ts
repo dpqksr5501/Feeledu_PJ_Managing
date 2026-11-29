@@ -13,6 +13,14 @@ export type AppRelease = {
 // Newest first. Keep IDs stable so skipped versions can be acknowledged together.
 export const appReleases: ReleaseNote[] = [
   {
+    id: "2026-11-29.4",
+    date: "2026-11-29",
+    title: "조회 중인 근무 기간 표시",
+    changes: [
+      "근무기록과 직원별 달력에서 선택한 주·달의 이름을 확인하고 이번 주나 이번 달로 바로 돌아갈 수 있습니다.",
+    ],
+  },
+  {
     id: "2026-11-29.3",
     date: "2026-11-29",
     title: "관리자 계정과 태블릿 연결 보호",

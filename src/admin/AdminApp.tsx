@@ -28,6 +28,7 @@ import {
   weekday,
 } from "../../shared/time.ts";
 import { api, ApiError, download } from "../api.ts";
+import PeriodNavigation from "./PeriodNavigation.tsx";
 import { Alert, Brand, Empty, Help, Loading, Modal } from "../ui.tsx";
 import { AdminContext, type AdminResource } from "./context.tsx";
 import { resourcesAfterMutation, useAdminData } from "./useAdminData.ts";
@@ -243,7 +244,9 @@ export default function AdminApp({
       a === calendarPeriod(a, "week", data?.policy.weekStartsOn ?? 1).from &&
         b === addDays(a, 6)
         ? "week"
-        : "custom",
+        : a.endsWith("-01") && b === calendarPeriod(a, "month", 1).to
+          ? "month"
+          : "custom",
     );
     setRecordEmployeeId(id ?? "");
     setRecordFilter("all");
@@ -823,7 +826,10 @@ export default function AdminApp({
                       onClick={() =>
                         mode === "custom"
                           ? setRecordMode(mode)
-                          : recordPreset(mode, today)
+                          : recordPreset(
+                              mode,
+                              from <= today && today <= to ? today : from,
+                            )
                       }
                     >
                       {
@@ -834,28 +840,16 @@ export default function AdminApp({
                     </button>
                   ))}
                   {recordMode !== "custom" && (
-                    <>
-                      <button
-                        className="icon-button"
-                        aria-label="이전 기간"
-                        onClick={() => recordPreset(recordMode, from, -1)}
-                      >
-                        ‹
-                      </button>
-                      <button
-                        className="text-button"
-                        onClick={() => recordPreset(recordMode, today)}
-                      >
-                        {recordMode === "week" ? "이번 주" : "이번 달"}
-                      </button>
-                      <button
-                        className="icon-button"
-                        aria-label="다음 기간"
-                        onClick={() => recordPreset(recordMode, from, 1)}
-                      >
-                        ›
-                      </button>
-                    </>
+                    <PeriodNavigation
+                      mode={recordMode}
+                      from={from}
+                      to={to}
+                      startsOn={data?.policy.weekStartsOn ?? 1}
+                      onMove={(offset) =>
+                        recordPreset(recordMode, from, offset)
+                      }
+                      onCurrent={() => recordPreset(recordMode, seoulDate())}
+                    />
                   )}
                 </div>
               )}

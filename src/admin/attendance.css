@@ -558,6 +558,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.period-navigation {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.period-navigation strong {
+  min-width: 4em;
+  text-align: center;
+}
+.period-navigation .icon-button {
+  min-width: 36px;
+  min-height: 36px;
+}
+.period-presets .button.small,
+.period-navigation .text-button {
+  font-size: 13px;
+  white-space: nowrap;
 }
 .person-days {
   display: grid;
