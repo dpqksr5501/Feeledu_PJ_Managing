@@ -11,12 +11,12 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.net.Uri;
 import android.database.Cursor;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileInputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -101,18 +101,24 @@ public final class IconSmokeTest extends Instrumentation {
         if (!complete) throw new IllegalStateException("Android download did not complete: status=" + status + ", reason=" + reason);
         result.putString("download_url", downloadUrl);
         result.putLong("download_expected_bytes", metadata.getLong("bytes"));
-        result.putLong("download_actual_bytes", apk.length());
-        if (apk.length() != metadata.getLong("bytes")) throw new IllegalStateException("Android download size mismatch: expected=" + metadata.getLong("bytes") + ", actual=" + apk.length());
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream input = new FileInputStream(apk)) {
+        long bytesRead = 0;
+        try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(manager.openDownloadedFile(id))) {
             byte[] buffer = new byte[8192]; int read;
-            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+            while ((read = input.read(buffer)) != -1) {
+                bytesRead += read;
+                digest.update(buffer, 0, read);
+            }
         }
         StringBuilder hex = new StringBuilder();
         for (byte value : digest.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
+        result.putLong("download_actual_bytes", bytesRead);
+        result.putString("download_expected_sha256", metadata.getString("sha256"));
+        result.putString("download_actual_sha256", hex.toString());
+        if (bytesRead != metadata.getLong("bytes")) throw new IllegalStateException("Android download size mismatch");
         if (!hex.toString().equals(metadata.getString("sha256"))) throw new IllegalStateException("Android downloaded APK checksum mismatch");
         result.putString("download_status", "PASS");
-        result.putString("download_bytes", String.valueOf(apk.length()));
+        result.putString("download_bytes", String.valueOf(bytesRead));
         result.putString("download_ms", String.valueOf(System.currentTimeMillis() - started));
         apk.delete();
     }

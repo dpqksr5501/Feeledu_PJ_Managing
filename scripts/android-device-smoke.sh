@@ -14,7 +14,16 @@ if grep -E 'Process: kr.feeledu.attendance,|Unable to start activity ComponentIn
 # Only this disposable CI emulator is reset to test the old-to-new upgrade path.
 adb uninstall kr.feeledu.attendance
 # The emulator is disposable. Install the first public version, then upgrade without uninstalling.
-timeout 120 adb install --no-streaming baseline/feeledu-attendance.apk | tee android-smoke/install-baseline.txt
+install_baseline() {
+  local status
+  timeout 120 adb install --no-streaming baseline/feeledu-attendance.apk && return 0
+  status=$?
+  if [[ $status -ne 124 ]]; then return "$status"; fi
+  echo 'Baseline installation timed out; retrying the same APK once.' >&2
+  timeout 30 adb wait-for-device
+  timeout 120 adb install --no-streaming -r baseline/feeledu-attendance.apk
+}
+install_baseline | tee android-smoke/install-baseline.txt
 grep -q Success android-smoke/install-baseline.txt
 adb shell pm list packages > android-smoke/browser-packages.txt
 # The baseline's launcher is known to crash. Its installation is sufficient for an upgrade test.
