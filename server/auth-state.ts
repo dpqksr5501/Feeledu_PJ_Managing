@@ -26,9 +26,9 @@ export function authBackoff(db: Db, key: string) {
 }
 export function recordAuthFailure(db: Db, key: string) {
   const now = Date.now();
-  db.prepare("DELETE FROM auth_failures WHERE window_started<?").run(
-    now - WINDOW_MS,
-  );
+  db.prepare(
+    "DELETE FROM auth_failures WHERE window_started<? AND blocked_until<=?",
+  ).run(now - WINDOW_MS, now);
   const row = db
     .prepare("SELECT failures FROM auth_failures WHERE key=?")
     .get(key) as { failures: number } | undefined;

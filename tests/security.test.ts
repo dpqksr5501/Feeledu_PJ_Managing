@@ -80,6 +80,7 @@ test("requires owner password for full backup and shares proof backoff with pass
   ).toBe(429);
   f.db.prepare("DELETE FROM auth_failures").run();
   const manager = await f.request("/admin/accounts", {
+    current: "test-only-password-123",
     username: "manager",
     name: "테스트",
     password: "manager-password-123",
@@ -146,6 +147,70 @@ test("rejects cross-origin writes even with an authenticated cookie", async () =
   expect(response.status).toBe(403);
 });
 
+test("requires the owner's password to issue durable access and leaves no changes on denial", async () => {
+  const details = {
+    username: "new-manager",
+    name: "관리자",
+    password: "New-manager1!",
+  };
+  const current = "test-only-password-123";
+  expect((await f.request("/admin/accounts", details)).status).toBe(400);
+  expect(
+    (
+      await f.request("/admin/accounts", {
+        ...details,
+        current: details.password,
+      })
+    ).status,
+  ).toBe(403);
+  const created = await f.request("/admin/accounts", { ...details, current });
+  expect(created.status).toBe(201);
+  expect(
+    (
+      await f.request(
+        `/admin/accounts/${created.data.id}`,
+        {
+          name: "변경",
+          active: false,
+          current: details.password,
+        },
+        "PATCH",
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    f.db
+      .prepare("SELECT name,active FROM admins WHERE id=?")
+      .get(created.data.id),
+  ).toMatchObject({ name: details.name, active: 1 });
+  expect((await f.request("/admin/pairings", { name: "태블릿" })).status).toBe(
+    400,
+  );
+  expect(
+    (
+      await f.request("/admin/pairings", {
+        name: "태블릿",
+        current: "incorrect",
+      })
+    ).status,
+  ).toBe(403);
+  expect(f.db.prepare("SELECT count(*) AS n FROM pairing_codes").get()?.n).toBe(
+    0,
+  );
+});
+
+test("checks browser fetch metadata on writes when Origin is absent", async () => {
+  const response = await fetch(f.base + "/api/admin/activity", {
+    method: "POST",
+    headers: {
+      Cookie: f.cookie,
+      "Sec-Fetch-Site": "cross-site",
+      "X-Requested-With": "Feeledu",
+    },
+  });
+  expect(response.status).toBe(403);
+});
+
 test("checks origin before parsing and gives bounded JSON errors for invalid API requests", async () => {
   const send = (body: string, origin = f.base) =>
     fetch(f.base + "/api/admin/activity", {
@@ -195,6 +260,7 @@ test("enforces ten characters and a real special character for new, reset and ch
     expect(
       (
         await f.request("/admin/accounts", {
+          current: "test-only-password-123",
           username: "policy-manager",
           name: "기준 확인",
           password,
@@ -203,6 +269,7 @@ test("enforces ten characters and a real special character for new, reset and ch
     ).toBe(400);
   }
   const created = await f.request("/admin/accounts", {
+    current: "test-only-password-123",
     username: "policy-manager",
     name: "기준 확인",
     password: "Abcdefgh1!",
@@ -213,7 +280,12 @@ test("enforces ten characters and a real special character for new, reset and ch
     (
       await f.request(
         path,
-        { name: "기준 확인", active: true, password: "abcdefghij" },
+        {
+          current: "test-only-password-123",
+          name: "기준 확인",
+          active: true,
+          password: "abcdefghij",
+        },
         "PATCH",
       )
     ).status,
@@ -222,7 +294,12 @@ test("enforces ten characters and a real special character for new, reset and ch
     (
       await f.request(
         path,
-        { name: "기준 확인", active: true, password: "Otherpass!" },
+        {
+          current: "test-only-password-123",
+          name: "기준 확인",
+          active: true,
+          password: "Otherpass!",
+        },
         "PATCH",
       )
     ).status,

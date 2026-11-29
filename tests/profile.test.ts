@@ -6,6 +6,7 @@ test("self profile changes only the name, retains sessions/roles, rejects stale 
   try {
     const before = (await f.request("/admin/me")).data;
     await f.request("/admin/accounts", {
+      current: "test-only-password-123",
       username: "profile-manager",
       name: "부장님",
       password: "Manager-only1!",

@@ -44,8 +44,13 @@ function Auth({ setup, done }: { setup: boolean; done: () => void }) {
           <form onSubmit={submit}>
             {setup && (
               <>
-                <Field label="초기 설정 코드" hint="서버 터미널의 설정 코드">
-                  <input name="token" required autoComplete="off" />
+                <Field label="초기 설정 코드" hint="서버에 보관된 설정 코드">
+                  <input
+                    name="token"
+                    type="password"
+                    required
+                    autoComplete="off"
+                  />
                 </Field>
                 <Field label="개발자 이름">
                   <input

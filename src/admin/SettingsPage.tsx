@@ -50,7 +50,7 @@ export default function SettingsPage() {
         "/admin/pairings",
         {
           method: "POST",
-          body: JSON.stringify({ name: new FormData(form).get("name") }),
+          body: JSON.stringify(Object.fromEntries(new FormData(form))),
         },
       );
       setPairing(result);
@@ -252,6 +252,15 @@ export default function SettingsPage() {
                   required
                   maxLength={100}
                   placeholder="예: 학원 데스크 태블릿"
+                />
+              </Field>
+              <Field label="내 현재 비밀번호">
+                <input
+                  name="current"
+                  type="password"
+                  autoComplete="current-password"
+                  maxLength={128}
+                  required
                 />
               </Field>
               <button className="button primary" disabled={pairBusy}>

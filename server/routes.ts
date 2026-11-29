@@ -124,6 +124,10 @@ const account = z.object({
   name: text,
   password,
 });
+const currentPassword = z
+  .string()
+  .min(1, "현재 비밀번호를 입력해 주세요.")
+  .max(128);
 const employeeSchema = z.object({
   name: text,
   phone_last4: z.string().regex(/^\d{4}$/),
@@ -359,8 +363,8 @@ export function registerRoutes(
         keepSignedIn: z.boolean().optional().default(false),
       })
       .parse(req.body);
-    if (!secureEqual(body.token, setupToken))
-      fail(403, "서버 터미널에 표시된 초기 설정 코드를 확인해 주세요.");
+    if (!setupToken.trim() || !secureEqual(body.token, setupToken))
+      fail(403, "서버에 보관된 초기 설정 코드를 확인해 주세요.");
     const id = randomUUID();
     transaction(db, () => {
       db.prepare("INSERT INTO admins VALUES(?,?,?,?,?,?,?)").run(
@@ -1801,8 +1805,9 @@ export function registerRoutes(
         .all(),
     ),
   );
-  admin.post("/accounts", owner, (req: Authed, res) => {
-    const body = account.parse(req.body);
+  admin.post("/accounts", owner, sensitiveLimit, (req: Authed, res) => {
+    const body = account.extend({ current: currentPassword }).parse(req.body);
+    proveCurrentPassword(req, res, body.current);
     const id = randomUUID();
     if (one(db, "SELECT id FROM admins WHERE username=?", body.username))
       fail(409, "이미 사용 중인 아이디입니다.");
@@ -1823,15 +1828,17 @@ export function registerRoutes(
     });
     res.status(201).json({ id });
   });
-  admin.patch("/accounts/:id", owner, (req: Authed, res) => {
+  admin.patch("/accounts/:id", owner, sensitiveLimit, (req: Authed, res) => {
     const id = idSchema.parse(req.params.id);
     const body = z
       .object({
         active: z.boolean(),
         name: text,
         password: password.optional(),
+        current: currentPassword,
       })
       .parse(req.body);
+    proveCurrentPassword(req, res, body.current);
     transaction(db, () => {
       const before =
         one<Admin>(db, "SELECT id,name,role FROM admins WHERE id=?", id) ||
@@ -1891,8 +1898,11 @@ export function registerRoutes(
     });
     res.json({ ok: true });
   });
-  admin.post("/pairings", owner, (req: Authed, res) => {
-    const body = z.object({ name: text }).parse(req.body);
+  admin.post("/pairings", owner, sensitiveLimit, (req: Authed, res) => {
+    const body = z
+      .object({ name: text, current: currentPassword })
+      .parse(req.body);
+    proveCurrentPassword(req, res, body.current);
     const code = String(randomInt(10000000, 100000000));
     const expiresAt = new Date(Date.now() + 10 * 60000).toISOString();
     db.prepare("DELETE FROM pairing_codes WHERE expires_at<?").run(

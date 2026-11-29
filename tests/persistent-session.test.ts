@@ -71,6 +71,7 @@ test("password resets and account deactivation invalidate retained manager sessi
   const f = await fixture();
   try {
     const created = await f.request("/admin/accounts", {
+      current: "test-only-password-123",
       username: "retained-manager",
       name: "유지 관리자",
       password: "Manager-test1!",
@@ -96,7 +97,12 @@ test("password resets and account deactivation invalidate retained manager sessi
     ).toMatchObject({ shared_tablet: 1, persistent_login: 1 });
     await f.request(
       `/admin/accounts/${created.data.id}`,
-      { name: "유지 관리자", active: true, password: "New-manager2!" },
+      {
+        current: "test-only-password-123",
+        name: "유지 관리자",
+        active: true,
+        password: "New-manager2!",
+      },
       "PATCH",
     );
     expect(
@@ -105,7 +111,7 @@ test("password resets and account deactivation invalidate retained manager sessi
     const updatedCookie = await login("New-manager2!");
     await f.request(
       `/admin/accounts/${created.data.id}`,
-      { name: "유지 관리자", active: false },
+      { current: "test-only-password-123", name: "유지 관리자", active: false },
       "PATCH",
     );
     expect(

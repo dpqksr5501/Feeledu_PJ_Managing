@@ -89,7 +89,10 @@ export async function fixture(
     });
   }
   async function device() {
-    const pairing = await request("/admin/pairings", { name: "테스트 태블릿" });
+    const pairing = await request("/admin/pairings", {
+      current: "test-only-password-123",
+      name: "테스트 태블릿",
+    });
     const result = await request(
       "/kiosk/pair",
       { code: pairing.data.code },

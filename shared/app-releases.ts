@@ -13,6 +13,14 @@ export type AppRelease = {
 // Newest first. Keep IDs stable so skipped versions can be acknowledged together.
 export const appReleases: ReleaseNote[] = [
   {
+    id: "2026-11-29.3",
+    date: "2026-11-29",
+    title: "관리자 계정과 태블릿 연결 보호",
+    changes: [
+      "관리자 계정을 추가·변경하거나 태블릿 연결 코드를 발급할 때 개발자 본인의 현재 비밀번호를 확인합니다.",
+    ],
+  },
+  {
     id: "2026-11-29.2",
     date: "2026-11-29",
     title: "가로 화면에서 출퇴근하기",

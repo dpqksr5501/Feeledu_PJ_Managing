@@ -34,6 +34,7 @@ test("device rename preserves its token, active connection, clock records and ot
       body = { name: "테스트", expectedName: device.name };
     expect((await f.request(path, body, "PATCH", "")).status).toBe(401);
     await f.request("/admin/accounts", {
+      current: "test-only-password-123",
       username: "device-manager",
       name: "부장님",
       password: "Manager-only1!",

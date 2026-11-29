@@ -138,10 +138,14 @@ test("operator administration, paired tablet, offline reload and manager access"
   await dialog
     .getByLabel("비밀번호", { exact: true })
     .fill("qa-manager-password-123");
+  await dialog.getByLabel("내 현재 비밀번호").fill("Qa_owner1!");
   await dialog.getByRole("button", { name: "저장하기" }).click();
   await expect(dialog).not.toBeVisible();
   await expect(admin.getByText("qa-manager", { exact: true })).toBeVisible();
   await admin.getByLabel("태블릿 이름").fill("데스크 태블릿");
+  await admin
+    .getByLabel("내 현재 비밀번호", { exact: true })
+    .fill("Qa_owner1!");
   await admin.getByRole("button", { name: "연결 코드 발급" }).click();
   const code = (
     await admin.locator(".pairing-code strong").innerText()

@@ -943,6 +943,7 @@ export function AccountForm({ account }: { account?: Admin }) {
           account ? `/admin/accounts/${account.id}` : "/admin/accounts",
           {
             name: form.get("name"),
+            current: form.get("current"),
             ...(account
               ? {
                   active: form.has("active"),
@@ -1002,6 +1003,15 @@ export function AccountForm({ account }: { account?: Admin }) {
           계정 활성화
         </label>
       )}
+      <Field label="내 현재 비밀번호">
+        <input
+          name="current"
+          type="password"
+          autoComplete="current-password"
+          maxLength={128}
+          required
+        />
+      </Field>
       <Help title="계정 권한·변경 안내">
         <p className="muted small">
           관리자는 직원·시급·근무·수당·정산을 수정할 수 있습니다. 계정

@@ -28,7 +28,10 @@ export function createHttpApp({
   app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
-      if (req.get("X-Requested-With") !== "Feeledu")
+      if (
+        req.get("Sec-Fetch-Site") === "cross-site" ||
+        req.get("X-Requested-With") !== "Feeledu"
+      )
         return res.status(403).json({ error: "허용되지 않은 요청입니다." });
       const origin = req.get("Origin");
       if (

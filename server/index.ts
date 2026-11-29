@@ -24,15 +24,20 @@ const setupFile = resolve(dataDir, "setup-token");
 let setupToken = process.env.SETUP_TOKEN || "";
 if (!setupToken) {
   mkdirSync(dataDir, { recursive: true });
-  setupToken = existsSync(setupFile)
-    ? readFileSync(setupFile, "utf8").trim()
-    : secret();
-  if (!existsSync(setupFile))
-    writeFileSync(setupFile, setupToken, { mode: 0o600 });
+  if (!existsSync(setupFile)) {
+    try {
+      writeFileSync(setupFile, secret(), { mode: 0o600, flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  setupToken = readFileSync(setupFile, "utf8").trim();
 }
 if (!db.prepare("SELECT id FROM admins LIMIT 1").get())
   console.log(
-    `\n최초 운영자 설정 코드: ${setupToken}\n관리자 화면에서 이 코드를 입력해 주세요.\n`,
+    process.env.SETUP_TOKEN
+      ? "최초 운영자 설정에는 서버의 SETUP_TOKEN을 사용하세요."
+      : `최초 운영자 설정 코드 파일: ${setupFile}`,
   );
 const calendar = new HolidayCalendarService(
   db,

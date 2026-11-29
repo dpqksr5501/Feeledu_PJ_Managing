@@ -28,3 +28,6 @@ android/local.properties
 *.jks
 *.keystore
 *.p12
+.aws/
+*.pem
+*.key

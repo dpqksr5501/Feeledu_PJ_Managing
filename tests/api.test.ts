@@ -18,6 +18,7 @@ describe("API integrity and permissions", () => {
     expect(
       (
         await f.request("/admin/accounts", {
+          current: "test-only-password-123",
           username: "manager",
           name: "부장님",
           password: "manager-password-123",
@@ -281,6 +282,7 @@ describe("API integrity and permissions", () => {
       createdAt: "2026-11-11T10:00:00.000Z",
     });
     await f.request("/admin/accounts", {
+      current: "test-only-password-123",
       username: "backup-manager",
       name: "부장",
       password: "test-password!123",
@@ -504,6 +506,7 @@ describe("API integrity and permissions", () => {
   });
   test("invalidates manager sessions after reset, rejects the old password, and respects session expiry", async () => {
     const created = await f.request("/admin/accounts", {
+      current: "test-only-password-123",
       username: "reset-manager",
       name: "부장님",
       password: "original-password-123",
@@ -521,6 +524,7 @@ describe("API integrity and permissions", () => {
         await f.request(
           `/admin/accounts/${created.data.id}`,
           {
+            current: "test-only-password-123",
             name: "부장님",
             active: true,
             password: "replacement-password-123",
@@ -560,7 +564,10 @@ describe("API integrity and permissions", () => {
     ).toBe(401);
   });
   test("expires pairing codes and consumes each successful code only once", async () => {
-    const expired = await f.request("/admin/pairings", { name: "만료 테스트" });
+    const expired = await f.request("/admin/pairings", {
+      current: "test-only-password-123",
+      name: "만료 테스트",
+    });
     f.db
       .prepare("UPDATE pairing_codes SET expires_at=?")
       .run("2000-01-01T00:00:00.000Z");
@@ -568,7 +575,10 @@ describe("API integrity and permissions", () => {
       (await f.request("/kiosk/pair", { code: expired.data.code }, "POST", ""))
         .status,
     ).toBe(403);
-    const valid = await f.request("/admin/pairings", { name: "일회용 테스트" });
+    const valid = await f.request("/admin/pairings", {
+      current: "test-only-password-123",
+      name: "일회용 테스트",
+    });
     expect(
       (await f.request("/kiosk/pair", { code: valid.data.code }, "POST", ""))
         .status,

@@ -37,6 +37,7 @@ test("test cleanup requires owner proof, an unchanged plan, and preserves ordina
       ).status,
     ).toBe(403);
     await f.request("/admin/accounts", {
+      current: "test-only-password-123",
       username: "cleanup-manager",
       name: "부장님",
       password: "Manager-only1!",
