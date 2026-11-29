@@ -13,6 +13,15 @@ export type AppRelease = {
 // Newest first. Keep IDs stable so skipped versions can be acknowledged together.
 export const appReleases: ReleaseNote[] = [
   {
+    id: "2026-11-29.2",
+    date: "2026-11-29",
+    title: "가로 화면에서 출퇴근하기",
+    changes: [
+      "가로 화면에서는 휴대전화 뒷자리를 입력하면 같은 자리에 직원 이름과 번호 수정 버튼이 표시됩니다.",
+      "같은 뒷자리의 직원이나 배정된 직무가 많으면 해당 목록을 스크롤해 선택할 수 있습니다.",
+    ],
+  },
+  {
     id: "2026-11-29.1",
     date: "2026-11-29",
     title: "직원별 근무 달력과 출퇴근 확인",

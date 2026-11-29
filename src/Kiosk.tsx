@@ -256,9 +256,11 @@ export default function Kiosk() {
     };
     window.addEventListener("pointerdown", active);
     window.addEventListener("keydown", active);
+    window.addEventListener("scroll", active, true);
     return () => {
       window.removeEventListener("pointerdown", active);
       window.removeEventListener("keydown", active);
+      window.removeEventListener("scroll", active, true);
     };
   }, []);
   useEffect(() => {
@@ -270,14 +272,20 @@ export default function Kiosk() {
     return () => clearInterval(timer);
   }, [update.ready]);
   useEffect(() => {
-    if (!digits && !selected) return;
-    const timer = setTimeout(() => {
+    if (!digits && !selection) return;
+    const resetWhenIdle = () => {
+      const remaining = lastActivity.current + 30000 - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(resetWhenIdle, remaining);
+        return;
+      }
       setDigits("");
       setSelected(null);
       setError("");
-    }, 30000);
+    };
+    let timer = setTimeout(resetWhenIdle, 30000);
     return () => clearTimeout(timer);
-  }, [digits, selected]);
+  }, [digits, selection]);
   const input = useCallback((key: string) => {
     if (isApplyingUpdate()) return;
     setMessage(null);
@@ -479,7 +487,13 @@ export default function Kiosk() {
                 })}
               </p>
             </section>
-            <section className="keypad-card">
+            <section
+              className={
+                digits.length === 4
+                  ? "keypad-card number-complete"
+                  : "keypad-card"
+              }
+            >
               {selected ? (
                 <div className="clock-confirm">
                   <button
@@ -507,50 +521,52 @@ export default function Kiosk() {
                         : "기기 저장 기록 기준"}
                     </p>
                   )}
-                  {!selected.working &&
-                    (selected.jobs ?? [defaultJob]).map((job) => (
-                      <button
-                        key={job.id}
-                        className="button primary big"
-                        disabled={busy || revoked}
-                        onClick={() => void clock("in", job)}
-                      >
-                        {job.id === DEFAULT_JOB_ID &&
-                        selected.jobs?.length === 1
-                          ? "출근"
-                          : job.name + " 출근"}
-                        <ArrowRight size={22} />
-                      </button>
-                    ))}
-                  {selected.working && (
-                    <>
-                      <button
-                        className="button primary big"
-                        disabled={busy || revoked}
-                        onClick={() => void clock("out")}
-                      >
-                        퇴근 <Check size={22} />
-                      </button>
-                      {!!selected.open_shift_id &&
-                        selected.jobs
-                          ?.filter((job) => job.id !== selected.open_job?.id)
-                          .map((job) => (
-                            <button
-                              key={job.id}
-                              className="button secondary big"
-                              disabled={busy || revoked}
-                              onClick={() => void clock("switch", job)}
-                            >
-                              직무 전환 · {job.name} <ArrowRight size={22} />
-                            </button>
-                          ))}
-                    </>
-                  )}
-                  {!selected.working && !selected.jobs?.length && (
-                    <Alert>
-                      배정된 직무가 없습니다. 관리자에게 확인해 주세요.
-                    </Alert>
-                  )}
+                  <div className="clock-actions">
+                    {!selected.working &&
+                      (selected.jobs ?? [defaultJob]).map((job) => (
+                        <button
+                          key={job.id}
+                          className="button primary big"
+                          disabled={busy || revoked}
+                          onClick={() => void clock("in", job)}
+                        >
+                          {job.id === DEFAULT_JOB_ID &&
+                          selected.jobs?.length === 1
+                            ? "출근"
+                            : job.name + " 출근"}
+                          <ArrowRight size={22} />
+                        </button>
+                      ))}
+                    {selected.working && (
+                      <>
+                        <button
+                          className="button primary big"
+                          disabled={busy || revoked}
+                          onClick={() => void clock("out")}
+                        >
+                          퇴근 <Check size={22} />
+                        </button>
+                        {!!selected.open_shift_id &&
+                          selected.jobs
+                            ?.filter((job) => job.id !== selected.open_job?.id)
+                            .map((job) => (
+                              <button
+                                key={job.id}
+                                className="button secondary big"
+                                disabled={busy || revoked}
+                                onClick={() => void clock("switch", job)}
+                              >
+                                직무 전환 · {job.name} <ArrowRight size={22} />
+                              </button>
+                            ))}
+                      </>
+                    )}
+                    {!selected.working && !selected.jobs?.length && (
+                      <Alert>
+                        배정된 직무가 없습니다. 관리자에게 확인해 주세요.
+                      </Alert>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <>
@@ -607,23 +623,38 @@ export default function Kiosk() {
                   </div>
                   {digits.length === 4 && (
                     <div className="matches">
-                      {matches.length ? (
-                        matches.map((person) => (
-                          <button
-                            key={person.id}
-                            className="person-match"
-                            onClick={() => setSelected(person)}
-                          >
-                            <span className="avatar">
-                              {person.name.slice(0, 1)}
-                            </span>
-                            <strong>{person.name}</strong>
-                            <ArrowRight size={20} />
-                          </button>
-                        ))
-                      ) : (
-                        <p className="error-text">등록되지 않은 번호입니다.</p>
-                      )}
+                      <div className="match-heading">
+                        <strong>
+                          {matches.length ? "본인 이름 선택" : "번호 확인"}
+                        </strong>
+                        <button
+                          className="text-button"
+                          onClick={() => input("delete")}
+                        >
+                          <Delete size={16} /> 번호 수정
+                        </button>
+                      </div>
+                      <div className="match-list">
+                        {matches.length ? (
+                          matches.map((person) => (
+                            <button
+                              key={person.id}
+                              className="person-match"
+                              onClick={() => setSelected(person)}
+                            >
+                              <span className="avatar">
+                                {person.name.slice(0, 1)}
+                              </span>
+                              <strong>{person.name}</strong>
+                              <ArrowRight size={20} />
+                            </button>
+                          ))
+                        ) : (
+                          <p className="error-text">
+                            등록되지 않은 번호입니다.
+                          </p>
+                        )}
+                      </div>
                       {matches.length > 1 && <small>본인 이름 선택</small>}
                     </div>
                   )}
