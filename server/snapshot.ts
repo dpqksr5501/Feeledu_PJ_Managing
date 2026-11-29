@@ -19,7 +19,8 @@ export function exportSnapshot(db: Db) {
     schemaVersion !== 3 &&
     schemaVersion !== 4 &&
     schemaVersion !== 5 &&
-    schemaVersion !== 6
+    schemaVersion !== 6 &&
+    schemaVersion !== 7
   )
     throw new Error(
       "백업을 만들기 전에 앱에서 데이터베이스를 업데이트해 주세요.",

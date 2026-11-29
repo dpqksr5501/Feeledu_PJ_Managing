@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { seoulDate } from "../../shared/time.ts";
 import type { Admin, Policy } from "../../shared/types.ts";
 import { api, ApiError } from "../api.ts";
 import type { AdminData, AdminResource } from "./context.tsx";
@@ -48,7 +49,9 @@ export function resourcesAfterMutation(
     return ["employees", "records", "reviews", "payroll", "audit"];
   if (path.startsWith("/admin/jobs"))
     return ["jobs", "employees", "records", "reviews", "payroll", "audit"];
-  if (/^\/admin\/(records|reviews|recovery)/.test(path))
+  if (path === "/admin/recover-events")
+    return ["reviews", "payroll", "devices", "audit"];
+  if (/^\/admin\/(records|reviews)/.test(path))
     return ["records", "reviews", "payroll", "audit"];
   if (path.startsWith("/admin/settings")) return ["policy", "payroll", "audit"];
   if (/^\/admin\/(holidays|holiday-calendar)/.test(path))
@@ -66,6 +69,8 @@ export function useAdminData({
   tab,
   from,
   to,
+  employee,
+  page,
   expired,
   failed,
 }: {
@@ -73,6 +78,8 @@ export function useAdminData({
   tab: string;
   from: string;
   to: string;
+  employee: string;
+  page: number;
   expired: () => void;
   failed: (text: string) => void;
 }) {
@@ -81,11 +88,21 @@ export function useAdminData({
   const [, rendered] = useReducer((value: number) => value + 1, 0);
   const [fetching, setFetching] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const range = new URLSearchParams({ from, to }).toString();
+  const range = new URLSearchParams({
+    from,
+    to,
+    ...(tab === "records" && employee ? { employee } : {}),
+  }).toString();
   const [settledRange, setSettledRange] = useState(range);
   const needed = resourcesForView(tab, admin.role === "owner");
   const key = (name: AdminResource) =>
-    name + ":" + (rangeResources.includes(name) ? range : "");
+    name +
+    ":" +
+    (rangeResources.includes(name)
+      ? range
+      : name === "reviews"
+        ? String(page)
+        : "");
   const neededKey = needed.map(key).join("|");
   const rangeChanged =
     settledRange !== range &&
@@ -102,9 +119,16 @@ export function useAdminData({
     },
     [cache],
   );
+  const historical = tab === "records" && to < seoulDate();
+  useEffect(() => {
+    if (historical) cache.invalidate(["records"]);
+  }, [cache, historical, range]);
   useEffect(() => {
     const resumed = () => {
-      if (!document.hidden) invalidate();
+      if (!document.hidden) {
+        if (historical) cache.invalidate(["records"]);
+        invalidate();
+      }
     };
     document.addEventListener("visibilitychange", resumed);
     window.addEventListener("online", resumed);
@@ -112,7 +136,7 @@ export function useAdminData({
       document.removeEventListener("visibilitychange", resumed);
       window.removeEventListener("online", resumed);
     };
-  }, []);
+  }, [cache, historical]);
   useEffect(() => {
     let current = true;
     cache.retain(needed.map(key));
@@ -133,10 +157,18 @@ export function useAdminData({
             api(
               "/admin/" +
                 paths[name] +
-                (rangeResources.includes(name) ? "?" + range : ""),
+                (rangeResources.includes(name)
+                  ? "?" + range
+                  : name === "reviews"
+                    ? "?page=" + page
+                    : ""),
               { signal },
             ),
-          ["policy", "employees", "holidays"].includes(name) ? 300000 : 60000,
+          historical && name === "records"
+            ? Infinity
+            : ["policy", "employees", "holidays"].includes(name)
+              ? 300000
+              : 60000,
         ),
       ),
     )
@@ -173,7 +205,12 @@ export function useAdminData({
         employees: get("employees") ?? EMPTY,
         jobs: get("jobs") ?? EMPTY,
         records: get("records") ?? EMPTY,
-        reviews: get("reviews") ?? EMPTY,
+        reviews: get("reviews") ?? {
+          items: [],
+          total: 0,
+          oldest: null,
+          offset: 0,
+        },
         holidays: get("holidays") ?? EMPTY,
         adjustments: get("adjustments") ?? EMPTY,
         accounts: get("accounts") ?? EMPTY,

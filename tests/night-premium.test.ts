@@ -302,6 +302,7 @@ test("current backup round-trip preserves actual breaks and rejects corrupt inte
       "job_rates",
       "shift_jobs",
       "clock_event_jobs",
+      "review_evidence",
     ])
       delete legacy.tables[table];
     legacy.checksum = createHash("sha256")

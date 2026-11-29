@@ -2,7 +2,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { initializeDb } from "../../server/database.ts";
 import { durableDatabase } from "../../cloudflare/database.ts";
-import { attendanceWeek } from "../../server/attendance.ts";
+import { attendanceWeek, employeeCalendar } from "../../server/attendance.ts";
+import { pendingPage } from "../../server/reviews.ts";
 import { calculatePayroll } from "../../server/payroll.ts";
 import { overlappingShift, shiftRangeSql } from "../../server/shift-query.ts";
 import { HolidayCalendarService } from "../../server/holiday-calendar.ts";
@@ -124,6 +125,15 @@ export class QueryBenchmark extends DurableObject {
             Date.parse("2026-11-11T14:00:00Z"),
           ),
         ),
+        personalMonth: run(() =>
+          employeeCalendar(
+            measuredDb,
+            "e2",
+            "2025-11-15",
+            "month",
+            Date.parse("2026-11-11T14:00:00Z"),
+          ),
+        ),
         payroll: run(() =>
           calculatePayroll(measuredDb, "2026-11-01", "2026-11-30"),
         ),
@@ -212,6 +222,33 @@ export class QueryBenchmark extends DurableObject {
     const equivalent = different.length === 0;
     for (const group of [before, after])
       for (const result of Object.values(group)) delete result.value;
+    db.exec(
+      "UPDATE clock_events SET status='pending' WHERE id IN(SELECT id FROM clock_events LIMIT 2500)",
+    );
+    let pageReads = 0;
+    const pageDb = {
+      ...db,
+      prepare(query) {
+        return {
+          all(...args) {
+            const c = sql.exec(query, ...args);
+            const rows = c.toArray();
+            pageReads += c.rowsRead;
+            return rows;
+          },
+          get(...args) {
+            return this.all(...args)[0];
+          },
+        };
+      },
+    };
+    const page = pendingPage(pageDb, 0);
+    const backlog = {
+      rowsRead: pageReads,
+      total: page.total,
+      returned: page.items.length,
+      bytes: new TextEncoder().encode(JSON.stringify(page)).length,
+    };
     // Exercise the same XML parser and persistence inside the actual Workerd runtime.
     const calendar = new HolidayCalendarService(
       db,
@@ -225,6 +262,7 @@ export class QueryBenchmark extends DurableObject {
       audit: 20000,
       equivalent,
       different,
+      backlog,
       before,
       after,
     });

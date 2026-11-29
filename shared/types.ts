@@ -209,6 +209,7 @@ export type AttendanceSegment = {
   ongoing: boolean;
 };
 export type AttendanceDay = {
+  pendingCount?: number;
   date: string;
   completedSeconds: number;
   liveSeconds: number;
@@ -241,4 +242,38 @@ export type WeeklyAttendance = {
   liveSeconds: number;
   workingCount: number;
   attentionCount: number;
+};
+
+export type ReviewPage = {
+  items: ReviewEvent[];
+  total: number;
+  oldest: string | null;
+  offset: number;
+};
+export type ReviewDetail = {
+  original: Pick<Shift, "id" | "started_at" | "ended_at" | "voided"> | null;
+  event: ReviewEvent;
+  evidence: {
+    reason_code: string;
+    shift_start: string | null;
+    predecessor_id: string | null;
+    prior_at: string | null;
+    prior_action: ClockAction | null;
+    prior_status: string | null;
+  } | null;
+  prior: ReviewEvent | null;
+  open: Shift | null;
+  blocked: string | null;
+  version: string;
+  settled: boolean;
+};
+
+export type EmployeeCalendarResult = {
+  from: string;
+  to: string;
+  weekStartsOn: number;
+  person: Pick<
+    EmployeeAttendance,
+    "days" | "completedSeconds" | "liveSeconds" | "pendingCount" | "warnings"
+  >;
 };

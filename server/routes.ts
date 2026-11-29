@@ -10,9 +10,10 @@ import { z } from "zod";
 import { randomInt, randomUUID } from "node:crypto";
 import { audit, getPolicy, transaction, type Db } from "./database.ts";
 import { calculatePayroll } from "./payroll.ts";
+import { pendingPage, reviewSelect, reviewOrder } from "./reviews.ts";
 import { employeeDirectory } from "./employees.ts";
-import { attendanceWeek } from "./attendance.ts";
-import { overlappingShift, shiftRangeSql } from "./shift-query.ts";
+import { attendanceWeek, employeeCalendar } from "./attendance.ts";
+import { overlappingShift, periodShifts } from "./shift-query.ts";
 import { HolidayCalendarService } from "./holiday-calendar.ts";
 import { getHolidays } from "./holidays.ts";
 import {
@@ -26,6 +27,7 @@ import type {
   Admin,
   ClockEvent,
   ClockResult,
+  ReviewEvent,
   Device,
   Shift,
   Rate,
@@ -68,13 +70,15 @@ export type Security = {
 };
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
-function fail(status: number, message: string): never {
-  throw new HttpError(status, message);
+function fail(status: number, message: string, code?: string): never {
+  throw new HttpError(status, message, code);
 }
 const idSchema = z.string().uuid();
 const date = z
@@ -464,6 +468,16 @@ export function registerRoutes(
       .slice("feeledu_session=".length);
     sessionCookie(res, token, true);
     res.json({ ...req.admin, persistent_login: 1 });
+  });
+  admin.get("/employees/:id/attendance", (req, res) => {
+    const id = idSchema.parse(req.params.id);
+    const query = z
+      .object({ date, mode: z.enum(["week", "month"]) })
+      .parse(req.query);
+    res.json(
+      employeeCalendar(db, id, query.date, query.mode) ??
+        fail(404, "직원을 찾을 수 없습니다."),
+    );
   });
   admin.get("/attendance-week", (req, res) => {
     const anchor =
@@ -996,13 +1010,13 @@ export function registerRoutes(
     res.json(
       attachShiftBreaks(
         db,
-        db
-          .prepare(shiftRangeSql(true))
-          .all(
-            new Date(dayStart(addDays(to, 1))).toISOString(),
-            new Date(dayStart(from)).toISOString(),
-            new Date(dayStart(addDays(to, 1))).toISOString(),
-          ) as unknown as Shift[],
+        periodShifts(
+          db,
+          from,
+          to,
+          idSchema.optional().parse(req.query.employee),
+          true,
+        ),
       ),
     );
   });
@@ -1010,7 +1024,11 @@ export function registerRoutes(
     const start = Date.parse(body.started_at),
       end = body.ended_at ? Date.parse(body.ended_at) : Infinity;
     if (end <= start || (Number.isFinite(end) && end - start > 24 * 3600000))
-      fail(400, "근무 구간은 0시간 초과 24시간 이내여야 합니다.");
+      fail(
+        400,
+        "근무 구간은 0시간 초과 24시간 이내여야 합니다.",
+        end <= start ? "end_before_start" : "over_24h",
+      );
     if (
       start > Date.now() + 60000 ||
       (body.ended_at && end > Date.now() + 60000)
@@ -1097,7 +1115,12 @@ export function registerRoutes(
   });
   admin.patch("/records/:id", (req: Authed, res) => {
     const id = idSchema.parse(req.params.id);
-    const body = shiftSchema.parse(req.body);
+    const body = shiftSchema
+      .extend({
+        review_id: idSchema.optional(),
+        approve_review: z.boolean().optional(),
+      })
+      .parse(req.body);
     transaction(db, () => {
       const before =
         one<Shift>(db, "SELECT * FROM shifts WHERE id=? AND voided=0", id) ||
@@ -1106,6 +1129,28 @@ export function registerRoutes(
         fail(409, "다른 관리자가 기록을 변경했습니다. 새로고침해 주세요.");
       if (!one(db, "SELECT id FROM employees WHERE id=?", body.employee_id))
         fail(404, "직원을 찾을 수 없습니다.");
+      if (body.approve_review && !body.review_id)
+        fail(400, "함께 승인할 퇴근 기록이 필요합니다.");
+      if (body.review_id) {
+        const event = pendingEvent(body.review_id);
+        if (
+          event.employee_id !== before.employee_id ||
+          body.employee_id !== before.employee_id ||
+          before.ended_at ||
+          (event.expected_shift_id && event.expected_shift_id !== id)
+        )
+          fail(409, "승인 기록과 정정할 근무의 연결 상태가 변경됐습니다.");
+        if (
+          body.approve_review &&
+          (event.action !== "out" || body.ended_at !== event.captured_at)
+        )
+          fail(
+            409,
+            "기기에서 누른 퇴근 시각과 일치하는 정정만 함께 승인할 수 있습니다.",
+          );
+        if (earlierEvent(event))
+          fail(409, "같은 직원의 앞선 기록을 먼저 처리해 주세요.");
+      }
       const savedBreaks = attachShiftBreaks(db, [before])[0].breaks!;
       const previousJob = shiftJob(id);
       const jobId =
@@ -1125,6 +1170,16 @@ export function registerRoutes(
         body.note,
         id,
       );
+      if (body.approve_review && body.review_id) {
+        db.prepare(
+          "UPDATE clock_events SET status='accepted',shift_id=? WHERE id=? AND status='pending'",
+        ).run(id, body.review_id);
+        audit(db, req.admin!.id, "clock.review", body.review_id, {
+          approve: true,
+          reason: body.reason,
+          corrected_shift_id: id,
+        });
+      }
       replaceShiftBreaks(db, id, body.breaks);
       setShiftJob(id, jobId);
       audit(db, req.admin!.id, "shift.update", id, {
@@ -1155,19 +1210,22 @@ export function registerRoutes(
     });
     res.json({ ok: true });
   });
-  admin.get("/reviews", (_req, res) =>
+  admin.get("/reviews", (req, res) => {
+    if (req.query.page === undefined) {
+      res.json(
+        db
+          .prepare(reviewSelect + " WHERE c.status='pending'" + reviewOrder)
+          .all(),
+      );
+      return;
+    }
     res.json(
-      db
-        .prepare(
-          `SELECT c.*,e.name,d.name AS device_name,cj.job_id,j.name AS job_name
-           FROM clock_events c JOIN employees e ON e.id=c.employee_id
-           JOIN devices d ON d.id=c.device_id LEFT JOIN clock_event_jobs cj ON cj.event_id=c.id
-           LEFT JOIN job_roles j ON j.id=cj.job_id
-           WHERE c.status='pending' ORDER BY c.captured_at,c.received_at,c.rowid`,
-        )
-        .all(),
-    ),
-  );
+      pendingPage(
+        db,
+        z.coerce.number().int().min(0).max(1000000).parse(req.query.page),
+      ),
+    );
+  });
   admin.post("/recover-events", (req: Authed, res) => {
     const body = z
       .object({
@@ -1230,6 +1288,13 @@ export function registerRoutes(
           fingerprint,
           null,
         );
+        db.prepare("INSERT INTO review_evidence VALUES(?,?,?,?,?)").run(
+          event.id,
+          "recovered",
+          null,
+          null,
+          null,
+        );
         storeClockJob(event);
         imported++;
       }
@@ -1268,13 +1333,18 @@ export function registerRoutes(
     event: z.infer<typeof clockSchema>,
     at: string,
     historical = false,
+    preview = false,
+    inspectedOpen?: Shift | null,
   ) {
     const { id, employee_id: employeeId, action } = event;
-    const open = one<Shift>(
-      db,
-      "SELECT * FROM shifts WHERE employee_id=? AND ended_at IS NULL AND voided=0",
-      employeeId,
-    );
+    const open =
+      inspectedOpen !== undefined
+        ? inspectedOpen
+        : one<Shift>(
+            db,
+            "SELECT * FROM shifts WHERE employee_id=? AND ended_at IS NULL AND voided=0",
+            employeeId,
+          );
     if (action === "in" && open)
       fail(409, "이미 출근 중입니다. 기존 근무기록을 먼저 정정해 주세요.");
     if (action !== "in" && !open)
@@ -1305,7 +1375,7 @@ export function registerRoutes(
           started_at: open.started_at,
           ended_at: at,
           break_minutes: open.break_minutes,
-          breaks: attachShiftBreaks(db, [open])[0].breaks,
+          breaks: open.breaks ?? attachShiftBreaks(db, [open])[0].breaks,
           note: open.note,
           reason: "근무 종료",
         },
@@ -1323,6 +1393,7 @@ export function registerRoutes(
         },
         open?.id,
       );
+    if (preview) return open?.id ?? id;
     // Complete validation before writing. Both changes share the event transaction.
     if (open)
       db.prepare(
@@ -1344,37 +1415,134 @@ export function registerRoutes(
     if (jobId !== DEFAULT_JOB_ID) setShiftJob(id, jobId);
     return id;
   }
+  function pendingEvent(id: string) {
+    return (
+      one<
+        z.infer<typeof clockSchema> & {
+          received_at: string;
+          event_order: number;
+        }
+      >(
+        db,
+        `SELECT c.*,c.rowid AS event_order,cj.job_id,
+          COALESCE(cj.expected_shift_id,CASE WHEN r.reason_code IN ('over_24h','end_before_start') THEN r.shift_id END) AS expected_shift_id
+          FROM clock_events c LEFT JOIN clock_event_jobs cj ON cj.event_id=c.id
+          LEFT JOIN review_evidence r ON r.event_id=c.id WHERE c.id=? AND c.status='pending'`,
+        id,
+      ) ?? fail(409, "이미 처리했거나 없는 기록입니다.")
+    );
+  }
+  function earlierEvent(event: ReturnType<typeof pendingEvent>) {
+    return one<ReviewEvent>(
+      db,
+      reviewSelect +
+        " WHERE c.employee_id=? AND c.status='pending' AND (c.captured_at,c.received_at,c.rowid)<(?,?,?)" +
+        reviewOrder +
+        " LIMIT 1",
+      event.employee_id,
+      event.captured_at,
+      event.received_at,
+      event.event_order,
+    );
+  }
+  function reviewOpen(employee: string) {
+    const shift = one<Shift>(
+      db,
+      "SELECT s.*,e.name,sj.job_id,j.name AS job_name FROM shifts s JOIN employees e ON e.id=s.employee_id LEFT JOIN shift_jobs sj ON sj.shift_id=s.id LEFT JOIN job_roles j ON j.id=sj.job_id WHERE s.employee_id=? AND s.ended_at IS NULL AND s.voided=0",
+      employee,
+    );
+    return shift ? attachShiftBreaks(db, [shift])[0] : null;
+  }
+  function reviewVersion(open: Shift | null, prior: ReviewEvent | undefined) {
+    return hash(JSON.stringify([open?.id, open?.revision, prior?.id]));
+  }
+  admin.get("/reviews/:id", (req, res) => {
+    const id = idSchema.parse(req.params.id),
+      event = pendingEvent(id);
+    const job = idSchema.optional().parse(req.query.job);
+    const prior = earlierEvent(event),
+      open = reviewOpen(event.employee_id);
+    let blocked = prior
+      ? "같은 직원의 앞선 기록을 먼저 승인하거나 반려해 주세요."
+      : null;
+    if (!blocked)
+      try {
+        applyClock(
+          { ...event, job_id: job ?? event.job_id },
+          event.captured_at,
+          true,
+          true,
+          open,
+        );
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        blocked = err.message;
+      }
+    const evidence =
+      one(
+        db,
+        `SELECT r.reason_code,r.shift_start,r.predecessor_id,p.captured_at AS prior_at,p.action AS prior_action,p.status AS prior_status
+         FROM review_evidence r LEFT JOIN clock_events p ON p.id=r.predecessor_id AND p.employee_id=? WHERE r.event_id=?`,
+        event.employee_id,
+        id,
+      ) ?? null;
+    const original =
+      one<{
+        id: string;
+        started_at: string;
+        ended_at: string | null;
+        voided: number;
+      }>(
+        db,
+        "SELECT id,started_at,ended_at,voided FROM shifts WHERE employee_id=? AND id=COALESCE(?,(SELECT shift_id FROM review_evidence WHERE event_id=?))",
+        event.employee_id,
+        event.expected_shift_id ?? null,
+        id,
+      ) ?? null;
+    const day = seoulDate(event.captured_at),
+      startDay = open ? seoulDate(open.started_at) : day;
+    const settled = !!one(
+      db,
+      "SELECT id FROM settlements WHERE date_from<=? AND date_to>=? LIMIT 1",
+      day > startDay ? day : startDay,
+      day < startDay ? day : startDay,
+    );
+    res.json({
+      original,
+      event: one(db, reviewSelect + " WHERE c.id=?", id),
+      prior: prior ?? null,
+      open,
+      evidence,
+      blocked,
+      settled,
+      version: reviewVersion(open, prior),
+    });
+  });
   admin.post("/reviews/:id", (req: Authed, res) => {
     const id = idSchema.parse(req.params.id);
     const body = z
-      .object({ approve: z.boolean(), reason, job_id: idSchema.optional() })
+      .object({
+        approve: z.boolean(),
+        reason,
+        job_id: idSchema.optional(),
+        version: z.string().length(64).optional(),
+      })
       .parse(req.body);
     transaction(db, () => {
-      const event =
-        one<
-          z.infer<typeof clockSchema> & {
-            received_at: string;
-            event_order: number;
-          }
-        >(
-          db,
-          `SELECT c.*,c.rowid AS event_order,cj.job_id,cj.expected_shift_id FROM clock_events c
-            LEFT JOIN clock_event_jobs cj ON cj.event_id=c.id WHERE c.id=? AND c.status='pending'`,
-          id,
-        ) || fail(409, "이미 처리했거나 없는 기록입니다.");
-      if (
-        body.approve &&
-        one(
-          db,
-          `SELECT id FROM clock_events WHERE employee_id=? AND status='pending'
-          AND (captured_at,received_at,rowid)<(?,?,?) LIMIT 1`,
-          event.employee_id,
-          event.captured_at,
-          event.received_at,
-          event.event_order,
+      const event = pendingEvent(id);
+      if (body.approve) {
+        const prior = earlierEvent(event);
+        if (prior)
+          fail(409, "같은 직원의 앞선 기록을 먼저 승인하거나 반려해 주세요.");
+        if (
+          body.version &&
+          body.version !== reviewVersion(reviewOpen(event.employee_id), prior)
         )
-      )
-        fail(409, "같은 직원의 앞선 기록을 먼저 승인하거나 반려해 주세요.");
+          fail(
+            409,
+            "검토 중 출근 기록이 변경됐습니다. 최신 기록을 확인해 주세요.",
+          );
+      }
       const shiftId = body.approve
         ? applyClock(
             { ...event, job_id: body.job_id ?? event.job_id },
@@ -1897,26 +2065,41 @@ export function registerRoutes(
           ) || fail(404, "직원을 찾을 수 없습니다.");
         const now = new Date().toISOString();
         let reviewReason = "";
-        if (!employee.active) reviewReason = "비활성 직원의 기록";
-        else if (body.offline) reviewReason = "인터넷 연결 중단 중 저장된 기록";
-        else if (Math.abs(Date.now() - Date.parse(body.captured_at)) > 120000)
+        let code = "validation",
+          predecessor: string | null = null;
+        if (!employee.active) {
+          code = "inactive";
+          reviewReason = "비활성 직원의 기록";
+        } else if (body.offline) {
+          code = "device_queue";
+          reviewReason = "전송 확인 전 기기에 보관된 기록";
+        } else if (
+          Math.abs(Date.parse(now) - Date.parse(body.captured_at)) > 120000
+        ) {
+          code = "clock_difference";
           reviewReason = "기기 시각 차이 또는 전송 지연";
-        else if (
-          one(
-            db,
-            "SELECT id FROM clock_events WHERE employee_id=? AND status='pending' AND captured_at<=? LIMIT 1",
-            body.employee_id,
-            body.captured_at,
-          )
-        )
-          reviewReason = "먼저 확인할 출퇴근 기록이 있습니다.";
+        } else {
+          predecessor =
+            one<{ id: string }>(
+              db,
+              "SELECT id FROM clock_events WHERE employee_id=? AND status='pending' AND captured_at<=? ORDER BY captured_at,received_at,rowid LIMIT 1",
+              body.employee_id,
+              body.captured_at,
+            )?.id ?? null;
+          if (predecessor) {
+            code = "prior_pending";
+            reviewReason = "먼저 확인할 출퇴근 기록이 있습니다.";
+          }
+        }
         let shiftId: string | null = null;
         if (!reviewReason) {
           try {
             shiftId = applyClock(body, now);
           } catch (error) {
-            if (error instanceof HttpError) reviewReason = error.message;
-            else throw error;
+            if (error instanceof HttpError) {
+              code = error.code ?? "validation";
+              reviewReason = error.message;
+            } else throw error;
           }
         }
         const status = reviewReason ? "pending" : "accepted";
@@ -1932,6 +2115,20 @@ export function registerRoutes(
           fingerprint,
           shiftId,
         );
+        if (reviewReason) {
+          const open = one<{ id: string; started_at: string }>(
+            db,
+            "SELECT id,started_at FROM shifts WHERE employee_id=? AND ended_at IS NULL AND voided=0",
+            body.employee_id,
+          );
+          db.prepare("INSERT INTO review_evidence VALUES(?,?,?,?,?)").run(
+            body.id,
+            code,
+            open?.id ?? null,
+            open?.started_at ?? null,
+            predecessor,
+          );
+        }
         storeClockJob(body);
         result = { status, review_reason: reviewReason, shift_id: shiftId };
       });

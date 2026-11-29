@@ -13,6 +13,17 @@ export type AppRelease = {
 // Newest first. Keep IDs stable so skipped versions can be acknowledged together.
 export const appReleases: ReleaseNote[] = [
   {
+    id: "2026-11-29.1",
+    date: "2026-11-29",
+    title: "직원별 근무 달력과 출퇴근 확인",
+    changes: [
+      "직원 이름을 누르면 주간·월간 근무와 날짜별 실제 근무시간을 확인할 수 있습니다.",
+      "근무기록은 이번 주부터 열리며 급여의 조회 기간은 따로 유지합니다.",
+      "출퇴근 승인 전에 기기 시각, 서버 접수, 연결된 근무와 앞선 대기 기록을 확인할 수 있습니다.",
+      "출퇴근과 휴게 시각을 키보드로 직접 입력할 수 있습니다.",
+    ],
+  },
+  {
     id: "2026-11-21.3",
     date: "2026-11-21",
     title: "출퇴근 동기화와 조회 개선",

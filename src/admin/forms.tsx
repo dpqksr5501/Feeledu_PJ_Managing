@@ -11,36 +11,39 @@ import type {
   Device,
   Shift,
   ShiftBreak,
-  ReviewEvent,
 } from "../../shared/types.ts";
-import { seoulDate, money, hours } from "../../shared/time.ts";
+import { TimeEntry } from "./TimeEntry.tsx";
+import { addDays, seoulDate, money, hours } from "../../shared/time.ts";
 import { Alert, Field, Help } from "../ui.tsx";
 import { useAdmin } from "./context.tsx";
 import { localDateTime, toShiftInstant } from "./shift-form-time.ts";
 import { rateMonthVersion } from "../../shared/rate-month.ts";
-import {
-  clockActionLabel,
-  DEFAULT_JOB_ID,
-  DEFAULT_JOB_NAME,
-} from "../../shared/jobs.ts";
+import { DEFAULT_JOB_ID, DEFAULT_JOB_NAME } from "../../shared/jobs.ts";
 export { localDateTime } from "./shift-form-time.ts";
 
 export function ActionForm({
   children,
   submit,
   label = "저장하기",
+  disabled = false,
+  onDone,
+  onCancel,
 }: {
   children: React.ReactNode;
   submit: (form: FormData) => Promise<boolean>;
   label?: string;
+  disabled?: boolean;
+  onDone?: () => void;
+  onCancel?: () => void;
 }) {
   const { close } = useAdmin();
   const [busy, setBusy] = useState(false);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (disabled || busy) return;
     setBusy(true);
     try {
-      if (await submit(new FormData(event.currentTarget))) close();
+      if (await submit(new FormData(event.currentTarget))) (onDone ?? close)();
     } finally {
       setBusy(false);
     }
@@ -53,11 +56,11 @@ export function ActionForm({
           type="button"
           className="button secondary"
           disabled={busy}
-          onClick={close}
+          onClick={onCancel ?? close}
         >
           취소
         </button>
-        <button className="button primary" disabled={busy}>
+        <button className="button primary" disabled={busy || disabled}>
           {busy ? "저장 중…" : label}
         </button>
       </div>
@@ -386,25 +389,68 @@ function RateEditor({
     </ActionForm>
   );
 }
-export function ShiftForm({ shift }: { shift?: Shift }) {
+export function ShiftForm({
+  shift,
+  employee,
+  date,
+  deviceEnd,
+  onDone,
+  reviewId,
+  onResolved,
+}: {
+  shift?: Shift;
+  employee?: string;
+  date?: string;
+  deviceEnd?: string;
+  reviewId?: string;
+  onDone?: () => void;
+  onResolved?: () => void;
+}) {
   const { data, mutate } = useAdmin();
-  const [employeeId, setEmployeeId] = useState(shift?.employee_id ?? "");
+  const [employeeId, setEmployeeId] = useState(
+    shift?.employee_id ?? employee ?? "",
+  );
   const jobs =
     data.employees.find((employee) => employee.id === employeeId)?.jobs ?? [];
   const defaultJob = jobs.find((job) => job.is_default);
   const [jobId, setJobId] = useState(
-    shift ? (shift.job_id ?? DEFAULT_JOB_ID) : "",
+    shift
+      ? (shift.job_id ?? DEFAULT_JOB_ID)
+      : (defaultJob?.id ?? (jobs.length === 1 ? jobs[0].id : "")),
   );
   const [start, setStart] = useState(
-    localDateTime(shift?.started_at || new Date().toISOString()),
+    shift
+      ? localDateTime(shift.started_at)
+      : (date ?? seoulDate()) +
+          localDateTime(new Date().toISOString()).slice(10),
   );
   const [end, setEnd] = useState(
     shift?.ended_at ? localDateTime(shift.ended_at) : "",
   );
   const [error, setError] = useState("");
+  const [alsoApprove, setAlsoApprove] = useState(false);
+  const [working, setWorking] = useState(!!shift && !shift.ended_at);
+  const [offset, setOffset] = useState(
+    shift?.ended_at && seoulDate(shift.ended_at) !== seoulDate(shift.started_at)
+      ? 1
+      : 0,
+  );
+  const [totalBreak, setTotalBreak] = useState(
+    String(shift?.break_minutes ?? 0),
+  );
+  const combine =
+    alsoApprove && !!deviceEnd && toShiftInstant(end, deviceEnd) === deviceEnd;
+  const day = start.split("T")[0];
+  const endDay =
+    day && /^\d{4}-\d{2}-\d{2}$/.test(day)
+      ? Number.isFinite(offset)
+        ? addDays(day, offset)
+        : day
+      : "";
   const span =
     start && end
-      ? Date.parse(toShiftInstant(end)!) - Date.parse(toShiftInstant(start)!)
+      ? Date.parse(toShiftInstant(end, shift?.ended_at ?? deviceEnd)!) -
+        Date.parse(toShiftInstant(start, shift?.started_at)!)
       : null;
   const [preciseBreaks, setPreciseBreaks] = useState(!!shift?.breaks?.length);
   const [breaks, setBreaks] = useState<
@@ -419,16 +465,25 @@ export function ShiftForm({ shift }: { shift?: Shift }) {
   const breakMinutes = breaks.reduce(
     (sum, item) =>
       sum +
-      (Date.parse(toShiftInstant(item.end) ?? "") -
-        Date.parse(toShiftInstant(item.start) ?? "")) /
+      (Date.parse(toShiftInstant(item.end, item.original?.ended_at) ?? "") -
+        Date.parse(
+          toShiftInstant(item.start, item.original?.started_at) ?? "",
+        )) /
         60000,
     0,
   );
   return (
     <ActionForm
+      onDone={combine ? onResolved : onDone}
+      onCancel={onDone}
+      label={combine ? "정정·퇴근 승인" : "저장하기"}
       submit={async (form) => {
         const startedAt = toShiftInstant(start, shift?.started_at)!;
-        const endedAt = toShiftInstant(end, shift?.ended_at);
+        const endedAt = toShiftInstant(end, shift?.ended_at ?? deviceEnd);
+        if (!startedAt || (!working && !endedAt)) {
+          setError("근무 날짜와 시각을 확인해 주세요.");
+          return false;
+        }
         const minutes = preciseBreaks
           ? breakMinutes
           : Number(form.get("break_minutes"));
@@ -475,6 +530,9 @@ export function ShiftForm({ shift }: { shift?: Shift }) {
               : [],
             note: form.get("note"),
             reason: form.get("reason"),
+            ...(reviewId
+              ? { review_id: reviewId, approve_review: combine }
+              : {}),
             ...(shift ? { revision: shift.revision } : {}),
           },
           shift ? "PATCH" : "POST",
@@ -484,6 +542,7 @@ export function ShiftForm({ shift }: { shift?: Shift }) {
       <Field label="직원">
         <select
           name="employee_id"
+          disabled={!!reviewId}
           value={employeeId}
           onChange={(event) => {
             setEmployeeId(event.target.value);
@@ -537,59 +596,135 @@ export function ShiftForm({ shift }: { shift?: Shift }) {
           </select>
         </Field>
       )}
+      <Field label="근무일 (한국 시간)">
+        <input
+          type="date"
+          required
+          value={day}
+          onChange={(e) => {
+            const d = e.target.value;
+            setStart(d + "T" + (start.split("T")[1] ?? ""));
+            if (d && end)
+              setEnd(addDays(d, offset) + "T" + (end.split("T")[1] ?? ""));
+          }}
+        />
+      </Field>
       <div className="form-grid">
-        <Field label="출근 시각 (한국 시간)">
-          <input
-            name="started_at"
-            type="datetime-local"
-            step="1"
-            value={start}
-            onChange={(event) => {
-              setStart(event.target.value);
-              setError("");
-            }}
-            required
-          />
-        </Field>
-        <Field
-          label="퇴근 시각 (한국 시간)"
-          hint="근무 중이면 비움 · 새벽 퇴근은 다음 날 날짜 선택"
-        >
-          <input
-            name="ended_at"
-            type="datetime-local"
-            step="1"
-            value={end}
-            onChange={(event) => {
-              setEnd(event.target.value);
-              setError("");
-            }}
-          />
-        </Field>
+        <TimeEntry
+          label="출근 시각 (한국 시간)"
+          date={day}
+          value={start}
+          onChange={setStart}
+        />
+        <div>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={working}
+              onChange={(e) => {
+                setWorking(e.target.checked);
+                if (e.target.checked) setEnd("");
+              }}
+            />
+            근무 중 (퇴근 미입력)
+          </label>
+          {!working && (
+            <>
+              <TimeEntry
+                label="퇴근 시각 (한국 시간)"
+                date={endDay}
+                value={end}
+                onChange={(v) => {
+                  setEnd(v);
+                  if (day && /^\d{4}-\d{2}-\d{2}$/.test(v.slice(0, 10)))
+                    setOffset(
+                      Math.round(
+                        (Date.parse(v.slice(0, 10)) - Date.parse(day)) /
+                          86400000,
+                      ),
+                    );
+                }}
+              />
+              <Field label="퇴근 날짜">
+                <select
+                  value={offset}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setOffset(n);
+                    if (day && end)
+                      setEnd(addDays(day, n) + "T" + (end.split("T")[1] ?? ""));
+                  }}
+                >
+                  <option value={0}>당일</option>
+                  <option value={1}>다음 날</option>
+                  {offset !== 0 && offset !== 1 && (
+                    <option value={offset}>{end.slice(0, 10)}</option>
+                  )}
+                </select>
+              </Field>
+            </>
+          )}
+          {deviceEnd && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setWorking(false);
+                setEnd(localDateTime(deviceEnd));
+                setOffset(
+                  Math.round(
+                    (Date.parse(seoulDate(deviceEnd)) - Date.parse(day)) /
+                      86400000,
+                  ),
+                );
+              }}
+            >
+              기기 퇴근 {localDateTime(deviceEnd).replace("T", " ")} 적용
+            </button>
+          )}
+        </div>
       </div>
       {span !== null && span > 0 && span <= 86400000 && (
         <p className="small muted">
-          {start.slice(0, 10) !== end.slice(0, 10) ? "다음 날 퇴근 · " : ""}
-          {hours(span / 1000)} · 휴게 공제 전
+          {day !== end.slice(0, 10) ? "다음 날 퇴근 · " : ""}총{" "}
+          {hours(span / 1000)} − 휴게{" "}
+          {preciseBreaks ? breakMinutes : Number(totalBreak)}분 = 실근무{" "}
+          {hours(
+            Math.max(
+              0,
+              span / 1000 -
+                (preciseBreaks ? breakMinutes : Number(totalBreak)) * 60,
+            ),
+          )}
         </p>
       )}
-      {span !== null && span <= 0 && span > -86400000 && (
-        <button
-          type="button"
-          className="button secondary"
-          onClick={() =>
-            setEnd(
-              localDateTime(
-                new Date(
-                  Date.parse(toShiftInstant(end)!) + 86400000,
-                ).toISOString(),
-              ),
-            )
-          }
-        >
-          퇴근을 다음 날로 변경
-        </button>
-      )}
+      {span !== null &&
+        span <= 0 &&
+        span > -86400000 &&
+        day === end.slice(0, 10) && (
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              setOffset(1);
+              setEnd(addDays(day, 1) + end.slice(10));
+            }}
+          >
+            퇴근을 다음 날로 변경
+          </button>
+        )}
+      {deviceEnd &&
+        !working &&
+        toShiftInstant(end, deviceEnd) === deviceEnd && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={alsoApprove}
+              onChange={(e) => setAlsoApprove(e.target.checked)}
+            />
+            이 근무를 정정하면서 같은 시각의 퇴근 요청도 승인
+          </label>
+        )}
       {error && <Alert kind="error">{error}</Alert>}
       <label className="check">
         <input
@@ -603,38 +738,22 @@ export function ShiftForm({ shift }: { shift?: Shift }) {
         <div className="form-section">
           {breaks.map((item, index) => (
             <div className="form-grid" key={index}>
-              <Field label={`휴게 ${index + 1} 시작`}>
-                <input
-                  type="datetime-local"
-                  step="1"
-                  value={item.start}
-                  required
-                  onChange={(event) =>
+              {(["start", "end"] as const).map((key) => (
+                <TimeEntry
+                  key={key}
+                  withDate
+                  label={`휴게 ${index + 1} ${key === "start" ? "시작" : "종료"}`}
+                  date={day}
+                  value={item[key]}
+                  onChange={(v) =>
                     setBreaks(
-                      breaks.map((row, i) =>
-                        i === index
-                          ? { ...row, start: event.target.value }
-                          : row,
+                      breaks.map((r, i) =>
+                        i === index ? { ...r, [key]: v } : r,
                       ),
                     )
                   }
                 />
-              </Field>
-              <Field label={`휴게 ${index + 1} 종료`}>
-                <input
-                  type="datetime-local"
-                  step="1"
-                  value={item.end}
-                  required
-                  onChange={(event) =>
-                    setBreaks(
-                      breaks.map((row, i) =>
-                        i === index ? { ...row, end: event.target.value } : row,
-                      ),
-                    )
-                  }
-                />
-              </Field>
+              ))}
               <button
                 type="button"
                 className="text-button danger"
@@ -673,7 +792,8 @@ export function ShiftForm({ shift }: { shift?: Shift }) {
             min="0"
             max="1440"
             step="1"
-            defaultValue={shift?.break_minutes || 0}
+            value={totalBreak}
+            onChange={(e) => setTotalBreak(e.target.value)}
             required
           />
         </Field>
@@ -718,72 +838,6 @@ export function VoidForm({ shift }: { shift: Shift }) {
       </Alert>
       <Field label="무효 사유">
         <textarea name="reason" minLength={2} maxLength={500} required />
-      </Field>
-    </ActionForm>
-  );
-}
-export function ReviewForm({
-  event,
-  approve,
-}: {
-  event: ReviewEvent;
-  approve: boolean;
-}) {
-  const { mutate, data } = useAdmin();
-  const jobs =
-    data.employees.find((employee) => employee.id === event.employee_id)
-      ?.jobs ?? [];
-  const chooseJob = approve && event.action !== "out" && jobs.length > 0;
-  return (
-    <ActionForm
-      label={approve ? "기록 승인" : "기록 반려"}
-      submit={(form) =>
-        mutate(`/admin/reviews/${event.id}`, {
-          approve,
-          reason: form.get("reason"),
-          ...(chooseJob ? { job_id: form.get("job_id") } : {}),
-        })
-      }
-    >
-      <Alert>
-        {event.name} · {localDateTime(event.captured_at).replace("T", " ")} ·{" "}
-        {clockActionLabel[event.action]}
-        {event.job_name ? ` · ${event.job_name}` : ""}
-        <br />
-        {event.review_reason}
-      </Alert>
-      <p className="muted">
-        {approve
-          ? "기기에 기록된 시각으로 반영합니다. 같은 직원의 기록은 시간순으로 승인해 주세요."
-          : "계산에서 제외 · 기록과 사유 보존"}
-      </p>
-      {chooseJob && (
-        <Field label={event.action === "switch" ? "전환할 직무" : "근무 직무"}>
-          <select
-            name="job_id"
-            required
-            defaultValue={
-              jobs.some((job) => job.id === event.job_id)
-                ? event.job_id!
-                : jobs.length === 1
-                  ? jobs[0].id
-                  : ""
-            }
-          >
-            <option value="" disabled>
-              직무 확인
-            </option>
-            {jobs.map((job) => (
-              <option key={job.id} value={job.id}>
-                {job.name}
-                {job.assigned ? "" : " (이전 배정)"}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <Field label="확인 사유">
-        <textarea name="reason" required minLength={2} maxLength={500} />
       </Field>
     </ActionForm>
   );

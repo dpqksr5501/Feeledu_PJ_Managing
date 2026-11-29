@@ -58,6 +58,12 @@ test("ten years of history keeps indexed Cloudflare row reads bounded and result
     ).toBe(200);
     const result = (await response.json()) as {
       equivalent: boolean;
+      backlog: {
+        rowsRead: number;
+        total: number;
+        returned: number;
+        bytes: number;
+      };
       calendarSynced: boolean;
       before: Record<
         string,
@@ -68,6 +74,11 @@ test("ten years of history keeps indexed Cloudflare row reads bounded and result
     console.info("Isolated Workerd SQL row costs:", JSON.stringify(result));
     mkdirSync(".tmp", { recursive: true });
     writeFileSync(".tmp/query-cost.json", JSON.stringify(result, null, 2));
+    expect(result.backlog.returned).toBe(20);
+    expect(result.backlog.total).toBeGreaterThanOrEqual(2500);
+    expect(result.backlog.rowsRead).toBeLessThan(160);
+    expect(result.backlog.bytes).toBeLessThan(20000);
+    expect(result.after.personalMonth.reads).toBeLessThan(400);
     expect(result.equivalent).toBe(true);
     expect(result.calendarSynced).toBe(true);
     expect(result.before.directory.queries).toBe(81);

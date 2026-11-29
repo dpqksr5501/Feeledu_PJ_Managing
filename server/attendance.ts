@@ -1,6 +1,11 @@
 import { getPolicy, type Db } from "./database.ts";
-import { shiftRangeSql } from "./shift-query.ts";
-import { addDays, dayStart, seoulDate, weekStart } from "../shared/time.ts";
+import { periodShifts } from "./shift-query.ts";
+import {
+  addDays,
+  dayStart,
+  seoulDate,
+  calendarPeriod,
+} from "../shared/time.ts";
 import { paidMillisecondsInRange } from "../shared/shift-duration.ts";
 import { holidayName } from "../shared/workdays.ts";
 import { getHolidays } from "./holidays.ts";
@@ -10,23 +15,24 @@ import type {
   AttendanceDay,
   Employee,
   EmployeeAttendance,
-  Shift,
+  EmployeeCalendarResult,
   WeeklyAttendance,
 } from "../shared/types.ts";
 
-export function attendanceWeek(
+function attendancePeriod(
   db: Db,
   anchor = seoulDate(),
   now = Date.now(),
+  employeeId?: string,
+  mode: "week" | "month" = "week",
 ): WeeklyAttendance {
   const policy = getPolicy(db);
-  const from = weekStart(anchor, policy.weekStartsOn),
-    to = addDays(from, 6);
+  const { from, to } = calendarPeriod(anchor, mode, policy.weekStartsOn);
   const begin = dayStart(from),
     finish = dayStart(addDays(to, 1));
   const holidays = getHolidays(db, from, to);
   const newDays = (): AttendanceDay[] =>
-    Array.from({ length: 7 }, (_, i) => {
+    Array.from({ length: (finish - begin) / 86400000 }, (_, i) => {
       const date = addDays(from, i);
       return {
         date,
@@ -36,30 +42,44 @@ export function attendanceWeek(
         segments: [],
       };
     });
-  const shifts = attachShiftBreaks(
-    db,
-    db
-      .prepare(shiftRangeSql())
-      .all(
-        new Date(finish).toISOString(),
-        new Date(begin).toISOString(),
-        new Date(finish).toISOString(),
-      ) as unknown as Shift[],
-  );
+  const shifts = attachShiftBreaks(db, periodShifts(db, from, to, employeeId));
   const pending = db
     .prepare(
-      "SELECT employee_id,COUNT(*) AS n FROM clock_events WHERE status='pending' AND captured_at>=? AND captured_at<? GROUP BY employee_id",
+      "SELECT employee_id," +
+        (employeeId ? "substr(datetime(captured_at,'+9 hours'),1,10)" : "''") +
+        " AS date,COUNT(*) AS n FROM clock_events WHERE status='pending' AND captured_at>=? AND captured_at<? " +
+        (employeeId
+          ? "AND employee_id=? GROUP BY employee_id,date"
+          : "GROUP BY employee_id"),
     )
-    .all(new Date(begin).toISOString(), new Date(finish).toISOString());
+    .all(
+      new Date(begin).toISOString(),
+      new Date(finish).toISOString(),
+      ...(employeeId ? [employeeId] : []),
+    );
+  const counts = new Map<string, number>();
+  const dailyCounts = new Map<string, number>();
+  for (const row of pending) {
+    const id = String(row.employee_id);
+    counts.set(id, (counts.get(id) ?? 0) + Number(row.n));
+    if (employeeId) dailyCounts.set(String(row.date), Number(row.n));
+  }
   const shiftsByEmployee = groupRows(shifts, (shift) => shift.employee_id);
   const employees = (
     db
-      .prepare("SELECT * FROM employees ORDER BY name,id")
-      .all() as unknown as Employee[]
+      .prepare(
+        "SELECT id,name,active,weekly_enabled FROM employees " +
+          (employeeId ? "WHERE id=? " : "") +
+          "ORDER BY name,id",
+      )
+      .all(...(employeeId ? [employeeId] : [])) as unknown as Employee[]
   )
     .map((employee): EmployeeAttendance => {
       const days = newDays(),
         warnings: string[] = [];
+      if (employeeId)
+        for (const day of days)
+          day.pendingCount = dailyCounts.get(day.date) ?? 0;
       let workingSince: string | null = null;
       for (const shift of shiftsByEmployee.get(employee.id) ?? []) {
         const start = Date.parse(shift.started_at),
@@ -87,9 +107,16 @@ export function attendanceWeek(
           warnings.push("휴게시간 확인");
           continue;
         }
-        for (const day of days) {
-          const left = Math.max(start, dayStart(day.date)),
-            right = Math.min(end, now, dayStart(addDays(day.date, 1)));
+        const first = Math.max(0, Math.floor((start - begin) / 86400000));
+        const until = Math.min(
+          days.length,
+          Math.ceil((Math.min(end, now) - begin) / 86400000),
+        );
+        for (let index = first; index < until; index++) {
+          const day = days[index];
+          const midnight = begin + index * 86400000;
+          const left = Math.max(start, midnight),
+            right = Math.min(end, now, midnight + 86400000);
           if (right <= left) continue;
           const seconds =
             paidMillisecondsInRange(shift, left, right, now) / 1000;
@@ -112,7 +139,7 @@ export function attendanceWeek(
         ),
         liveSeconds = days.reduce((sum, d) => sum + d.liveSeconds, 0);
       const threshold =
-        policy.weeklyEnabled && employee.weekly_enabled
+        mode === "week" && policy.weeklyEnabled && employee.weekly_enabled
           ? policy.weeklyThresholdHours * 3600
           : null;
       return {
@@ -124,9 +151,7 @@ export function attendanceWeek(
         liveSeconds,
         workedDays: days.filter((d) => d.completedSeconds + d.liveSeconds > 0)
           .length,
-        pendingCount: Number(
-          pending.find((p) => p.employee_id === employee.id)?.n || 0,
-        ),
+        pendingCount: counts.get(employee.id) ?? 0,
         warnings: [...new Set(warnings)],
         workingSince,
         weeklyEligible: !!(
@@ -139,6 +164,7 @@ export function attendanceWeek(
     })
     .filter(
       (e) =>
+        employeeId ||
         e.active ||
         e.completedSeconds ||
         e.liveSeconds ||
@@ -167,5 +193,32 @@ export function attendanceWeek(
       (sum, e) => sum + e.pendingCount + e.warnings.length,
       0,
     ),
+  };
+}
+
+export function attendanceWeek(
+  db: Db,
+  anchor = seoulDate(),
+  now = Date.now(),
+): WeeklyAttendance {
+  return attendancePeriod(db, anchor, now);
+}
+export function employeeCalendar(
+  db: Db,
+  id: string,
+  anchor: string,
+  mode: "week" | "month",
+  now = Date.now(),
+): EmployeeCalendarResult | null {
+  const result = attendancePeriod(db, anchor, now, id, mode);
+  const person = result.employees[0];
+  if (!person) return null;
+  const { days, completedSeconds, liveSeconds, pendingCount, warnings } =
+    person;
+  return {
+    from: result.from,
+    to: result.to,
+    weekStartsOn: result.weekStartsOn,
+    person: { days, completedSeconds, liveSeconds, pendingCount, warnings },
   };
 }

@@ -35,7 +35,7 @@ export function initializeDb(db: Db) {
     const version = db
       .prepare("SELECT MAX(version) AS n FROM schema_version")
       .get() as { n: number };
-    if (version.n > 6) {
+    if (version.n > 7) {
       db.close();
       throw new Error(
         "이 데이터베이스는 더 최신 앱 버전으로 생성됐습니다. 앱을 업데이트해 주세요.",
@@ -172,6 +172,23 @@ export function initializeDb(db: Db) {
     `);
     seedDefaultJob(db);
     db.prepare("INSERT OR IGNORE INTO schema_version VALUES(6)").run();
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS review_evidence (event_id TEXT PRIMARY KEY REFERENCES clock_events(id) ON DELETE CASCADE, reason_code TEXT NOT NULL, shift_id TEXT, shift_start TEXT, predecessor_id TEXT)",
+    );
+    // Derived locally, including during snapshot restore. Normal accepted punches do not write this counter.
+    db.exec(`CREATE TABLE IF NOT EXISTS review_totals (id INTEGER PRIMARY KEY CHECK(id=1), pending INTEGER NOT NULL CHECK(pending>=0));
+      CREATE TRIGGER IF NOT EXISTS review_pending_insert AFTER INSERT ON clock_events WHEN NEW.status='pending'
+        BEGIN UPDATE review_totals SET pending=pending+1 WHERE id=1; END;
+      CREATE TRIGGER IF NOT EXISTS review_pending_delete AFTER DELETE ON clock_events WHEN OLD.status='pending'
+        BEGIN UPDATE review_totals SET pending=pending-1 WHERE id=1; END;
+      CREATE TRIGGER IF NOT EXISTS review_pending_update AFTER UPDATE OF status ON clock_events
+        WHEN OLD.status<>NEW.status AND (OLD.status='pending' OR NEW.status='pending')
+        BEGIN UPDATE review_totals SET pending=pending+CASE WHEN NEW.status='pending' THEN 1 ELSE -1 END WHERE id=1; END;`);
+    if (!db.prepare("SELECT id FROM review_totals WHERE id=1").get())
+      db.exec(
+        "INSERT INTO review_totals SELECT 1,COUNT(*) FROM clock_events WHERE status='pending'",
+      );
+    db.prepare("INSERT OR IGNORE INTO schema_version VALUES(7)").run();
   });
   // Only pending events enter this index; accepted history costs no index writes.
   db.exec(`

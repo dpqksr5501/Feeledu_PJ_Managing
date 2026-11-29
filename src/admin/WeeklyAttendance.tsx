@@ -18,6 +18,7 @@ import type {
   WeeklyAttendance as Week,
 } from "../../shared/types.ts";
 import {
+  duration,
   addDays,
   formatTime,
   seoulDate,
@@ -28,13 +29,6 @@ import { api, ApiError, download } from "../api.ts";
 import { Alert, Empty, Help, Loading, Modal } from "../ui.tsx";
 import { DEFAULT_JOB_NAME } from "../../shared/jobs.ts";
 
-export function duration(seconds: number) {
-  if (seconds > 0 && seconds < 60) return "1분 미만";
-  const minutes = Math.floor(seconds / 60),
-    h = Math.floor(minutes / 60),
-    m = minutes % 60;
-  return h ? `${h}시간${m ? ` ${m}분` : ""}` : `${m}분`;
-}
 const dayLabel = (date: string) =>
   ["일", "월", "화", "수", "목", "금", "토"][weekday(date)];
 const csv = (value: unknown) => {
@@ -55,11 +49,13 @@ export default function WeeklyAttendance({
   refreshKey,
   expired,
   onRecords,
+  onPerson,
   onAdd,
 }: {
   refreshKey: number;
   expired: () => void;
   onRecords: (from: string, to: string, employeeId?: string) => void;
+  onPerson: (id: string, name: string, date: string) => void;
   onAdd: () => void;
 }) {
   const [anchor, setAnchor] = useState("");
@@ -78,6 +74,7 @@ export default function WeeklyAttendance({
     let active = true,
       fetching = false;
     const controller = new AbortController();
+    let historical = false;
     const load = async () => {
       if (fetching || !navigator.onLine) return;
       fetching = true;
@@ -88,6 +85,7 @@ export default function WeeklyAttendance({
           { signal: controller.signal },
         );
         if (active) {
+          historical = result.to < seoulDate();
           setWeek(result);
           setError("");
         }
@@ -102,7 +100,7 @@ export default function WeeklyAttendance({
     };
     if (!document.hidden) void load();
     const timer = setInterval(() => {
-      if (!document.hidden) void load();
+      if (!document.hidden && !historical) void load();
     }, 60000);
     const resumed = () => {
       if (!document.hidden) void load();
@@ -144,6 +142,10 @@ export default function WeeklyAttendance({
       (filter === "all" ||
         (filter === "working" && e.workingSince && !e.warnings.length) ||
         (filter === "attention" && (e.pendingCount || e.warnings.length))),
+  );
+  const rankingMax = Math.max(
+    1,
+    ...week.employees.map((e) => e.completedSeconds),
   );
   const personMax = Math.max(
     4,
@@ -409,14 +411,14 @@ export default function WeeklyAttendance({
               .map((person) => (
                 <button
                   key={person.id}
-                  onClick={() => onRecords(week.from, week.to, person.id)}
+                  onClick={() => onPerson(person.id, person.name, week.from)}
                 >
                   <span>{person.name}</span>
                   <strong>{duration(person.completedSeconds)}</strong>
                   <span className="rank-track">
                     <i
                       style={{
-                        width: `${(person.completedSeconds / Math.max(1, ...week.employees.map((e) => e.completedSeconds))) * 100}%`,
+                        width: `${(person.completedSeconds / rankingMax) * 100}%`,
                       }}
                     />
                   </span>
@@ -426,202 +428,206 @@ export default function WeeklyAttendance({
           {!week.employees.length && <Empty>직원 등록 후 표시됩니다.</Empty>}
         </section>
       </div>
-      <div className="attendance-people-toolbar">
-        <div>
-          <h3>직원별 근무</h3>
-          <span className="small muted">
-            {formatTime(week.generatedAt)} 기준
-          </span>
-          {busy && <RefreshCw size={13} className="spin" />}
-        </div>
-        <div className="attendance-filters">
-          <label className="attendance-search">
-            <Search size={15} />
-            <input
-              aria-label="주간 직원 검색"
-              placeholder="직원 검색"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-          <select
-            aria-label="주간 상태 필터"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="all">전체 상태</option>
-            <option value="working">근무 중</option>
-            <option value="attention">확인 필요</option>
-          </select>
-          <div className="attendance-view-switch" aria-label="주간 보기 방식">
-            <button
-              aria-label="직원별 카드 보기"
-              aria-pressed={view === "cards"}
-              onClick={() => setView("cards")}
-            >
-              <LayoutGrid size={17} />
-            </button>
-            <button
-              aria-label="주간 표 보기"
-              aria-pressed={view === "table"}
-              onClick={() => setView("table")}
-            >
-              <Table2 size={17} />
-            </button>
+      <details className="dashboard-details">
+        <summary>직원별 주간 카드·표 보기</summary>
+        <div className="attendance-people-toolbar">
+          <div>
+            <h3>직원별 근무</h3>
+            <span className="small muted">
+              {formatTime(week.generatedAt)} 기준
+            </span>
+            {busy && <RefreshCw size={13} className="spin" />}
           </div>
-          <button className="button secondary small" onClick={exportWeek}>
-            <ArrowDownToLine size={15} /> CSV
-          </button>
-        </div>
-      </div>
-      {people.length ? (
-        view === "cards" ? (
-          <div className="attendance-person-grid">
-            {people.map((person) => (
-              <article
-                className="panel attendance-person-card"
-                key={person.id}
-                aria-label={`${person.name} 주간 근무`}
+          <div className="attendance-filters">
+            <label className="attendance-search">
+              <Search size={15} />
+              <input
+                aria-label="주간 직원 검색"
+                placeholder="직원 검색"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <select
+              aria-label="주간 상태 필터"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="all">전체 상태</option>
+              <option value="working">근무 중</option>
+              <option value="attention">확인 필요</option>
+            </select>
+            <div className="attendance-view-switch" aria-label="주간 보기 방식">
+              <button
+                aria-label="직원별 카드 보기"
+                aria-pressed={view === "cards"}
+                onClick={() => setView("cards")}
               >
-                <header>
-                  <span className="avatar">{person.name.slice(0, 1)}</span>
-                  <div>
-                    <h3>{person.name}</h3>
-                    <span
-                      className={`badge ${person.warnings.length || person.pendingCount ? "amber" : person.workingSince ? "green" : ""}`}
-                    >
-                      {status(person)}
-                    </span>
-                  </div>
-                  <div className="person-week-total">
-                    <strong>{duration(person.completedSeconds)}</strong>
-                    <small>
-                      {person.liveSeconds > 0
-                        ? `진행 +${duration(person.liveSeconds)}`
-                        : `${person.workedDays}일 근무`}
-                    </small>
-                  </div>
-                </header>
-                {chart(person.days, chartMax, person)}
-                <footer>
-                  {person.weeklyThresholdSeconds && week.policyConfirmed ? (
-                    <div className="attendance-threshold">
-                      <div>
-                        <span>주휴 시간 기준</span>
-                        <b>
-                          {person.weeklyEligible
-                            ? "시간 기준 충족"
-                            : `${duration(person.completedSeconds)} / ${duration(person.weeklyThresholdSeconds)}`}
-                        </b>
-                      </div>
-                      <div
-                        role="progressbar"
-                        aria-label={`${person.name} 주휴 시간 기준`}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={Math.min(
-                          100,
-                          Math.floor(
-                            (person.completedSeconds /
-                              person.weeklyThresholdSeconds) *
-                              100,
-                          ),
-                        )}
-                      >
-                        <i
-                          style={{
-                            width: `${Math.min(100, (person.completedSeconds / person.weeklyThresholdSeconds) * 100)}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <span className="small muted">
-                      {person.weeklyThresholdSeconds
-                        ? "수당 기준 확인 필요"
-                        : "주휴 제외"}
-                    </span>
-                  )}
-                  {(person.pendingCount > 0 || person.warnings.length > 0) && (
-                    <span className="attention-note">
-                      {person.warnings[0] ||
-                        `확인 대기 ${person.pendingCount}건`}
-                    </span>
-                  )}
-                  <button
-                    className="text-button"
-                    onClick={() => onRecords(week.from, week.to, person.id)}
-                  >
-                    기록 <ArrowRight size={14} />
-                  </button>
-                </footer>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <section className="panel table-wrap attendance-week-table">
-            <table>
-              <caption className="sr-only">
-                직원별 주간 완료 근무시간. 각 날짜를 누르면 상세 기록을
-                확인합니다.
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">직원</th>
-                  {week.days.map((d) => (
-                    <th scope="col" key={d.date}>
-                      {dayLabel(d.date)}
-                      <small>{d.date.slice(5)}</small>
-                    </th>
-                  ))}
-                  <th scope="col">완료 합계</th>
-                  <th scope="col">상태</th>
-                </tr>
-              </thead>
-              <tbody>
-                {people.map((p) => (
-                  <tr key={p.id}>
-                    <th scope="row">{p.name}</th>
-                    {p.days.map((d) => (
-                      <td key={d.date}>
-                        <button
-                          className="day-table-cell"
-                          onClick={() => setSelected({ person: p, day: d })}
-                          aria-label={`${p.name} ${d.date} 상세`}
-                        >
-                          {duration(d.completedSeconds)}
-                          {d.liveSeconds > 0 && (
-                            <small>+{duration(d.liveSeconds)} 진행</small>
-                          )}
-                        </button>
-                      </td>
-                    ))}
-                    <td>
-                      <strong>{duration(p.completedSeconds)}</strong>
-                    </td>
-                    <td>{status(p)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        )
-      ) : (
-        <section className="panel">
-          <Empty>
-            {week.employees.length
-              ? "조건에 맞는 직원 없음"
-              : "등록된 직원 없음"}
-          </Empty>
-          {!week.employees.length && (
-            <div className="attendance-empty-action">
-              <button className="button primary" onClick={onAdd}>
-                직원 등록
+                <LayoutGrid size={17} />
+              </button>
+              <button
+                aria-label="주간 표 보기"
+                aria-pressed={view === "table"}
+                onClick={() => setView("table")}
+              >
+                <Table2 size={17} />
               </button>
             </div>
-          )}
-        </section>
-      )}
+            <button className="button secondary small" onClick={exportWeek}>
+              <ArrowDownToLine size={15} /> CSV
+            </button>
+          </div>
+        </div>
+        {people.length ? (
+          view === "cards" ? (
+            <div className="attendance-person-grid">
+              {people.map((person) => (
+                <article
+                  className="panel attendance-person-card"
+                  key={person.id}
+                  aria-label={`${person.name} 주간 근무`}
+                >
+                  <header>
+                    <span className="avatar">{person.name.slice(0, 1)}</span>
+                    <div>
+                      <h3>{person.name}</h3>
+                      <span
+                        className={`badge ${person.warnings.length || person.pendingCount ? "amber" : person.workingSince ? "green" : ""}`}
+                      >
+                        {status(person)}
+                      </span>
+                    </div>
+                    <div className="person-week-total">
+                      <strong>{duration(person.completedSeconds)}</strong>
+                      <small>
+                        {person.liveSeconds > 0
+                          ? `진행 +${duration(person.liveSeconds)}`
+                          : `${person.workedDays}일 근무`}
+                      </small>
+                    </div>
+                  </header>
+                  {chart(person.days, chartMax, person)}
+                  <footer>
+                    {person.weeklyThresholdSeconds && week.policyConfirmed ? (
+                      <div className="attendance-threshold">
+                        <div>
+                          <span>주휴 시간 기준</span>
+                          <b>
+                            {person.weeklyEligible
+                              ? "시간 기준 충족"
+                              : `${duration(person.completedSeconds)} / ${duration(person.weeklyThresholdSeconds)}`}
+                          </b>
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-label={`${person.name} 주휴 시간 기준`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.min(
+                            100,
+                            Math.floor(
+                              (person.completedSeconds /
+                                person.weeklyThresholdSeconds) *
+                                100,
+                            ),
+                          )}
+                        >
+                          <i
+                            style={{
+                              width: `${Math.min(100, (person.completedSeconds / person.weeklyThresholdSeconds) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="small muted">
+                        {person.weeklyThresholdSeconds
+                          ? "수당 기준 확인 필요"
+                          : "주휴 제외"}
+                      </span>
+                    )}
+                    {(person.pendingCount > 0 ||
+                      person.warnings.length > 0) && (
+                      <span className="attention-note">
+                        {person.warnings[0] ||
+                          `확인 대기 ${person.pendingCount}건`}
+                      </span>
+                    )}
+                    <button
+                      className="text-button"
+                      onClick={() => onRecords(week.from, week.to, person.id)}
+                    >
+                      기록 <ArrowRight size={14} />
+                    </button>
+                  </footer>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <section className="panel table-wrap attendance-week-table">
+              <table>
+                <caption className="sr-only">
+                  직원별 주간 완료 근무시간. 각 날짜를 누르면 상세 기록을
+                  확인합니다.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">직원</th>
+                    {week.days.map((d) => (
+                      <th scope="col" key={d.date}>
+                        {dayLabel(d.date)}
+                        <small>{d.date.slice(5)}</small>
+                      </th>
+                    ))}
+                    <th scope="col">완료 합계</th>
+                    <th scope="col">상태</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {people.map((p) => (
+                    <tr key={p.id}>
+                      <th scope="row">{p.name}</th>
+                      {p.days.map((d) => (
+                        <td key={d.date}>
+                          <button
+                            className="day-table-cell"
+                            onClick={() => setSelected({ person: p, day: d })}
+                            aria-label={`${p.name} ${d.date} 상세`}
+                          >
+                            {duration(d.completedSeconds)}
+                            {d.liveSeconds > 0 && (
+                              <small>+{duration(d.liveSeconds)} 진행</small>
+                            )}
+                          </button>
+                        </td>
+                      ))}
+                      <td>
+                        <strong>{duration(p.completedSeconds)}</strong>
+                      </td>
+                      <td>{status(p)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )
+        ) : (
+          <section className="panel">
+            <Empty>
+              {week.employees.length
+                ? "조건에 맞는 직원 없음"
+                : "등록된 직원 없음"}
+            </Empty>
+            {!week.employees.length && (
+              <div className="attendance-empty-action">
+                <button className="button primary" onClick={onAdd}>
+                  직원 등록
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+      </details>
       <Help title="근무시간 표시 기준">
         <p className="small muted">
           완료 근무는 실제 휴게를 제외합니다. 진행 중 시간은 별도 표시하며

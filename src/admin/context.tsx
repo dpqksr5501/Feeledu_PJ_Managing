@@ -8,7 +8,7 @@ import type {
   Holiday,
   Payroll,
   Policy,
-  ReviewEvent,
+  ReviewPage,
   Shift,
 } from "../../shared/types.ts";
 import type { JobRole } from "../../shared/jobs.ts";
@@ -35,7 +35,7 @@ export type AdminData = {
   employees: Employee[];
   jobs: JobRole[];
   records: Shift[];
-  reviews: ReviewEvent[];
+  reviews: ReviewPage;
   payroll: Payroll;
   policy: Policy;
   holidays: Holiday[];
@@ -46,6 +46,7 @@ export type AdminData = {
   settlements: SettlementEntry[];
 };
 type ContextValue = {
+  expired: () => void;
   admin: Admin;
   data: AdminData;
   revision: number;
@@ -57,6 +58,7 @@ type ContextValue = {
   to: string;
   setPeriod: (from: string, to: string) => void;
   navigate: (tab: string) => void;
+  viewRecords: (from: string, to: string, id?: string) => void;
 };
 export type AdminResource = keyof AdminData;
 export const AdminContext = createContext<ContextValue | null>(null);

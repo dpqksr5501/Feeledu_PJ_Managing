@@ -36,3 +36,28 @@ export function hours(seconds: number): string {
     "시간"
   );
 }
+
+export function calendarPeriod(
+  anchor: string,
+  mode: "week" | "month",
+  startsOn: number,
+  offset = 0,
+) {
+  if (mode === "week") {
+    const from = addDays(weekStart(anchor, startsOn), offset * 7);
+    return { from, to: addDays(from, 6) };
+  }
+  const first = new Date(anchor.slice(0, 7) + "-01T12:00:00Z");
+  first.setUTCMonth(first.getUTCMonth() + offset);
+  const from = first.toISOString().slice(0, 10);
+  first.setUTCMonth(first.getUTCMonth() + 1);
+  return { from, to: addDays(first.toISOString().slice(0, 10), -1) };
+}
+
+export function duration(seconds: number) {
+  if (seconds > 0 && seconds < 60) return "1분 미만";
+  const minutes = Math.floor(seconds / 60),
+    h = Math.floor(minutes / 60),
+    m = minutes % 60;
+  return h ? `${h}시간${m ? ` ${m}분` : ""}` : `${m}분`;
+}

@@ -20,6 +20,7 @@ import {
 import type { Admin, Payroll, PayrollRow, Shift } from "../../shared/types.ts";
 import {
   addDays,
+  calendarPeriod,
   formatTime,
   hours,
   money,
@@ -35,12 +36,14 @@ import {
   EmployeeForm,
   RateForm,
   DayRateForm,
-  ReviewForm,
   SettlementForm,
   ShiftForm,
   VoidForm,
 } from "./forms.tsx";
 import SettingsPage, { BackupForm } from "./SettingsPage.tsx";
+import { groupRows } from "../../shared/group-rows.ts";
+import { ReviewForm } from "./ReviewForm.tsx";
+import EmployeeCalendar from "./EmployeeCalendar.tsx";
 import WeeklyAttendance from "./WeeklyAttendance.tsx";
 import { UpdateHistoryButton } from "../UpdateCenter.tsx";
 import { holidayName, workedDates } from "../../shared/workdays.ts";
@@ -111,9 +114,21 @@ export default function AdminApp({
   changed: (admin: Admin) => void;
 }) {
   const today = seoulDate();
-  const [from, setFrom] = useState(today.slice(0, 8) + "01");
-  const [to, setTo] = useState(today);
   const [tab, setTab] = useState("overview");
+  const [payPeriod, setPayPeriod] = useState({
+    from: today.slice(0, 8) + "01",
+    to: today,
+  });
+  const [recordPeriod, setRecordPeriod] = useState(() =>
+    calendarPeriod(today, "week", 1),
+  );
+  const [recordMode, setRecordMode] = useState<"week" | "month" | "custom">(
+    "week",
+  );
+  const [visitedRecords, setVisitedRecords] = useState(false);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
+  const [reviewPage, setReviewPage] = useState(0);
+  const { from, to } = tab === "records" ? recordPeriod : payPeriod;
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(
     null,
@@ -134,6 +149,8 @@ export default function AdminApp({
   } = useAdminData({
     admin,
     tab,
+    employee: recordEmployeeId,
+    page: reviewPage,
     from,
     to,
     expired,
@@ -152,10 +169,11 @@ export default function AdminApp({
   useEffect(() => {
     if (modal || tab !== "records") return;
     const timer = setInterval(() => {
-      if (!document.hidden && navigator.onLine) refresh(["records", "reviews"]);
+      if (!document.hidden && navigator.onLine)
+        refresh(to < seoulDate() ? ["reviews"] : ["records", "reviews"]);
     }, 60000);
     return () => clearInterval(timer);
-  }, [refresh, modal, tab]);
+  }, [refresh, modal, tab, to]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(
@@ -180,7 +198,19 @@ export default function AdminApp({
       return false;
     }
   }
+  useEffect(() => {
+    if (tab === "records" && data?.policy && !visitedRecords) {
+      setRecordPeriod(calendarPeriod(today, "week", data.policy.weekStartsOn));
+      setVisitedRecords(true);
+    }
+  }, [tab, data?.policy, visitedRecords, today]);
   const navigate = (next: string) => {
+    if (next === "records" && !visitedRecords) {
+      setVisitedRecords(!!data?.policy);
+      setRecordPeriod(
+        calendarPeriod(today, "week", data?.policy.weekStartsOn ?? 1),
+      );
+    }
     setTab(next);
     setSearch("");
     setRecordEmployeeId("");
@@ -199,9 +229,41 @@ export default function AdminApp({
       });
       return;
     }
-    setFrom(start);
-    setTo(finish);
+    if (tab === "records") {
+      setRecordMode("custom");
+      setRecordPeriod({ from: start, to: finish });
+    } else setPayPeriod({ from: start, to: finish });
   };
+  function viewRecords(a: string, b: string, id?: string) {
+    if (id && !data?.employees.some((e) => e.id === id)) refresh(["employees"]);
+    close();
+    navigate("records");
+    setRecordPeriod({ from: a, to: b });
+    setRecordMode(
+      a === calendarPeriod(a, "week", data?.policy.weekStartsOn ?? 1).from &&
+        b === addDays(a, 6)
+        ? "week"
+        : "custom",
+    );
+    setRecordEmployeeId(id ?? "");
+    setRecordFilter("all");
+  }
+  function viewEmployee(id: string, name: string, anchor: string) {
+    open(
+      name + " 근무 현황",
+      <EmployeeCalendar
+        id={id}
+        anchor={anchor}
+        onRecords={(a, b) => viewRecords(a, b, id)}
+      />,
+    );
+  }
+  function recordPreset(mode: "week" | "month", anchor: string, offset = 0) {
+    setRecordMode(mode);
+    setRecordPeriod(
+      calendarPeriod(anchor, mode, data?.policy.weekStartsOn ?? 1, offset),
+    );
+  }
   const holidayDates = (shift: Shift) =>
     data
       ? workedDates(shift, from, to).filter((date) =>
@@ -223,6 +285,10 @@ export default function AdminApp({
         )
       : [];
   };
+  const groupedReviews = groupRows(
+    data?.reviews.items ?? [],
+    (e) => e.employee_id ?? e.id,
+  );
   const records =
     data?.records.filter(
       (r) =>
@@ -241,6 +307,8 @@ export default function AdminApp({
     ) || [];
   const active = data?.employees.filter((e) => e.active).length || 0;
   const ctx = data && {
+    viewRecords,
+    expired,
     admin,
     data,
     revision,
@@ -649,8 +717,8 @@ export default function AdminApp({
             >
               <item.icon size={19} />
               {item.label}
-              {item.id === "records" && !!data?.reviews.length && (
-                <span className="nav-count">{data.reviews.length}</span>
+              {item.id === "records" && !!data?.reviews.total && (
+                <span className="nav-count">{data.reviews.total}</span>
               )}
             </button>
           ))}
@@ -741,7 +809,58 @@ export default function AdminApp({
             </div>
           </div>
           {(tab === "records" || tab === "payroll") && (
-            <div className="toolbar">{periodControl}</div>
+            <div className="toolbar period-toolbar">
+              {tab === "records" && (
+                <div className="row period-presets">
+                  {(["week", "month", "custom"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      className={
+                        "button small " +
+                        (recordMode === mode ? "primary" : "secondary")
+                      }
+                      aria-pressed={recordMode === mode}
+                      onClick={() =>
+                        mode === "custom"
+                          ? setRecordMode(mode)
+                          : recordPreset(mode, today)
+                      }
+                    >
+                      {
+                        { week: "주간", month: "월간", custom: "직접 선택" }[
+                          mode
+                        ]
+                      }
+                    </button>
+                  ))}
+                  {recordMode !== "custom" && (
+                    <>
+                      <button
+                        className="icon-button"
+                        aria-label="이전 기간"
+                        onClick={() => recordPreset(recordMode, from, -1)}
+                      >
+                        ‹
+                      </button>
+                      <button
+                        className="text-button"
+                        onClick={() => recordPreset(recordMode, today)}
+                      >
+                        {recordMode === "week" ? "이번 주" : "이번 달"}
+                      </button>
+                      <button
+                        className="icon-button"
+                        aria-label="다음 기간"
+                        onClick={() => recordPreset(recordMode, from, 1)}
+                      >
+                        ›
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+              {periodControl}
+            </div>
           )}
           {data && ctx && !loading ? (
             <AdminContext.Provider value={ctx}>
@@ -762,78 +881,119 @@ export default function AdminApp({
                     refreshKey={revision}
                     expired={expired}
                     onAdd={() => open("직원 등록", <EmployeeForm />)}
-                    onRecords={(a, b, id) => {
-                      if (
-                        id &&
-                        !data.employees.some((employee) => employee.id === id)
-                      )
-                        refresh(["employees"]);
-                      setPeriod(a, b);
-                      navigate("records");
-                      setRecordEmployeeId(id || "");
-                      setRecordFilter("all");
-                    }}
+                    onPerson={viewEmployee}
+                    onRecords={viewRecords}
                   />
                 </>
               )}
               {tab === "records" && (
                 <>
-                  {!!data.reviews.length && (
-                    <section className="panel review-panel">
+                  {!!data.reviews.total && (
+                    <details
+                      className="panel review-panel"
+                      open={reviewsOpen}
+                      onToggle={(e) => setReviewsOpen(e.currentTarget.open)}
+                    >
+                      <summary>
+                        전체 기간 승인 대기 {data.reviews.total}건 · 가장 오래된
+                        기록{" "}
+                        {data.reviews.oldest && seoulDate(data.reviews.oldest)}
+                      </summary>
                       <div className="panel-heading">
                         <div>
                           <h2>
                             승인 대기{" "}
                             <span className="badge amber">
-                              {data.reviews.length}건
+                              {data.reviews.total}건
                             </span>
                           </h2>
                           <p>같은 직원의 기록은 시간순으로 승인</p>
                         </div>
                       </div>
-                      {data.reviews.map((event) => (
-                        <div className="review-row" key={event.id}>
-                          <span className="avatar">
-                            {event.name.slice(0, 1)}
-                          </span>
-                          <div>
-                            <strong>
-                              {event.name} · {clockActionLabel[event.action]}
-                              {event.job_name ? ` · ${event.job_name}` : ""}
-                            </strong>
-                            <small>
-                              {seoulDate(event.captured_at)}{" "}
-                              {formatTime(event.captured_at)} ·{" "}
-                              {event.device_name} · {event.review_reason}
-                            </small>
-                          </div>
-                          <div className="row">
-                            <button
-                              className="button small secondary"
-                              onClick={() =>
-                                open(
-                                  "출퇴근 기록 반려",
-                                  <ReviewForm event={event} approve={false} />,
-                                )
-                              }
-                            >
-                              반려
-                            </button>
-                            <button
-                              className="button small primary"
-                              onClick={() =>
-                                open(
-                                  "출퇴근 기록 승인",
-                                  <ReviewForm event={event} approve />,
-                                )
-                              }
-                            >
-                              확인·승인
-                            </button>
-                          </div>
-                        </div>
+                      {[...groupedReviews].map(([id, events]) => (
+                        <section
+                          key={id}
+                          aria-label={events[0].name + " 승인 대기"}
+                        >
+                          <h3>{events[0].name}</h3>
+                          {events.map((event) => (
+                            <div className="review-row" key={event.id}>
+                              <span className="avatar">
+                                {event.name.slice(0, 1)}
+                              </span>
+                              <div>
+                                <strong>
+                                  {event.name} ·{" "}
+                                  {clockActionLabel[event.action]}
+                                  {event.job_name ? ` · ${event.job_name}` : ""}
+                                </strong>
+                                <small>
+                                  {seoulDate(event.captured_at)}{" "}
+                                  {formatTime(event.captured_at)} ·{" "}
+                                  {event.device_name} · {event.review_reason}
+                                </small>
+                              </div>
+                              <div className="row">
+                                <button
+                                  className="button small secondary"
+                                  onClick={() =>
+                                    open(
+                                      "출퇴근 기록 반려",
+                                      <ReviewForm
+                                        event={event}
+                                        approve={false}
+                                      />,
+                                    )
+                                  }
+                                >
+                                  반려
+                                </button>
+                                <button
+                                  className="button small primary"
+                                  onClick={() =>
+                                    open(
+                                      "출퇴근 기록 승인",
+                                      <ReviewForm event={event} approve />,
+                                    )
+                                  }
+                                >
+                                  확인·승인
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </section>
                       ))}
-                    </section>
+                      {data.reviews.total > 20 && (
+                        <div className="row">
+                          <button
+                            className="button secondary"
+                            disabled={!data.reviews.offset}
+                            onClick={() =>
+                              setReviewPage(data.reviews.offset / 20 - 1)
+                            }
+                          >
+                            이전
+                          </button>
+                          <span>
+                            {data.reviews.offset + 1}–
+                            {data.reviews.offset + data.reviews.items.length} /{" "}
+                            {data.reviews.total}
+                          </span>
+                          <button
+                            className="button secondary"
+                            disabled={
+                              data.reviews.offset + 20 >= data.reviews.total
+                            }
+                            onClick={() =>
+                              setReviewPage(data.reviews.offset / 20 + 1)
+                            }
+                          >
+                            다음
+                          </button>
+                        </div>
+                      )}
+                    </details>
                   )}
                   <div className="toolbar">
                     <div className="row">
@@ -895,7 +1055,15 @@ export default function AdminApp({
                       <SearchBox value={search} set={setSearch} />
                       <button
                         className="button primary"
-                        onClick={() => open("근무기록 추가", <ShiftForm />)}
+                        onClick={() =>
+                          open(
+                            "근무기록 추가",
+                            <ShiftForm
+                              employee={recordEmployeeId}
+                              date={today >= from && today <= to ? today : from}
+                            />,
+                          )
+                        }
                       >
                         <Plus size={17} /> 출퇴근 직접 입력
                       </button>
@@ -951,7 +1119,14 @@ export default function AdminApp({
                                     {e.name.slice(0, 1)}
                                   </span>
                                   <span>
-                                    <b>{e.name}</b>
+                                    <button
+                                      className="text-button employee-name"
+                                      onClick={() =>
+                                        viewEmployee(e.id, e.name, today)
+                                      }
+                                    >
+                                      {e.name}
+                                    </button>
                                     {e.note && (
                                       <small className="cell-note">
                                         {e.note}

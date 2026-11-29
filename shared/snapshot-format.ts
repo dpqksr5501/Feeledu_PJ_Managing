@@ -26,14 +26,16 @@ export const snapshotTables = [
   ...calendarTables,
   "shift_breaks",
   ...jobSnapshotTables,
+  "review_evidence",
 ] as const;
-export const tablesForSnapshotSchema = (version: 3 | 4 | 5 | 6) =>
-  version === 6
+export const tablesForSnapshotSchema = (version: 3 | 4 | 5 | 6 | 7) =>
+  version === 7
     ? snapshotTables
     : [
         ...legacySnapshotTables,
         ...(version >= 4 ? calendarTables : []),
         ...(version >= 5 ? ["shift_breaks" as const] : []),
+        ...(version >= 6 ? jobSnapshotTables : []),
       ];
 const row = z.record(
   z.string(),
@@ -43,7 +45,13 @@ export const snapshotSchema = z
   .object({
     format: z.literal("feeledu-snapshot"),
     version: z.literal(1),
-    schema: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
+    schema: z.union([
+      z.literal(3),
+      z.literal(4),
+      z.literal(5),
+      z.literal(6),
+      z.literal(7),
+    ]),
     created_at: z.iso.datetime(),
     tables: z
       .object({
@@ -64,6 +72,7 @@ export const snapshotSchema = z
         job_rates: z.array(row).max(100000).optional(),
         shift_jobs: z.array(row).max(100000).optional(),
         clock_event_jobs: z.array(row).max(100000).optional(),
+        review_evidence: z.array(row).max(100000).optional(),
       })
       .strict(),
     checksum: z.string().regex(/^[a-f0-9]{64}$/),
@@ -79,6 +88,7 @@ export const snapshotSchema = z
       (value.schema >= 5
         ? value.tables.shift_breaks !== undefined
         : value.tables.shift_breaks === undefined) &&
+      (value.tables.review_evidence !== undefined) === value.schema >= 7 &&
       jobSnapshotTables.every(
         (table) => (value.tables[table] !== undefined) === value.schema >= 6,
       ),

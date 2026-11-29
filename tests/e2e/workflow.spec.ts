@@ -302,20 +302,26 @@ test("operator administration, paired tablet, offline reload and manager access"
   await admin.getByRole("button", { name: "근무기록", exact: true }).click();
   await admin.getByRole("button", { name: "새로고침", exact: true }).click();
   await expect(admin.locator(".review-row")).toHaveCount(2);
-  for (let i = 0; i < 2; i++) {
-    await admin
-      .locator(".review-row")
-      .first()
-      .getByRole("button", { name: "확인·승인" })
-      .click();
-    dialog = admin.getByRole("dialog");
-    await dialog.getByLabel("확인 사유").fill("네트워크 장애 시각 확인");
+  await admin.locator(".review-panel summary").click();
+  await admin
+    .locator(".review-row")
+    .last()
+    .getByRole("button", { name: "확인·승인" })
+    .click();
+  dialog = admin.getByRole("dialog");
+  await expect(dialog.getByText("서버 접수", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "기록 승인", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: /앞선 기록 열기/ }).click();
+  for (let left = 1; left >= 0; left--) {
+    await dialog.getByLabel("확인 사유").fill("기기 시각과 연결 근무 대조");
     await dialog
       .getByRole("button", { name: "기록 승인", exact: true })
       .click();
-    await expect(dialog).not.toBeVisible();
-    await expect(admin.locator(".review-row")).toHaveCount(1 - i);
+    await expect(admin.locator(".review-row")).toHaveCount(left);
   }
+  await expect(dialog).not.toBeVisible();
   await expect(admin.locator("tbody tr")).toHaveCount(2);
   await admin
     .getByRole("button", { name: "출퇴근 직접 입력", exact: true })
@@ -324,8 +330,9 @@ test("operator administration, paired tablet, offline reload and manager access"
   await dialog
     .getByLabel("직원", { exact: true })
     .selectOption({ label: "김조교" });
-  await dialog.getByLabel("출근 시각 (한국 시간)").fill("2026-10-26T09:00");
-  await dialog.getByLabel("퇴근 시각 (한국 시간)").fill("2026-10-26T14:00");
+  await dialog.getByLabel("근무일 (한국 시간)").fill("2026-10-26");
+  await dialog.getByLabel("출근 시각 (한국 시간)").fill("0900");
+  await dialog.getByLabel("퇴근 시각 (한국 시간)").fill("1400");
   await dialog.getByLabel("등록·정정 사유").fill("이전 근무 누락 등록");
   await dialog.getByRole("button", { name: "저장하기" }).click();
   await expect(dialog).not.toBeVisible();
@@ -524,6 +531,8 @@ test("operator administration, paired tablet, offline reload and manager access"
     admin.getByText("학원 지정 휴일", { exact: true }),
   ).toBeVisible();
   await admin.getByRole("button", { name: "근무기록", exact: true }).click();
+  await admin.getByLabel("조회 시작일").fill("2026-10-26");
+  await admin.getByLabel("조회 종료일").fill("2026-11-01");
   await admin.getByLabel("근무기록 필터").selectOption("holiday");
   await expect(admin.locator("tbody tr")).toHaveCount(1);
   await expect(admin.locator("tbody tr")).toContainText("하루 시급");
@@ -673,6 +682,24 @@ test("operator administration, paired tablet, offline reload and manager access"
   }
   await admin.getByRole("button", { name: "대시보드", exact: true }).click();
   await admin.getByLabel("주간 기준 날짜").fill("2026-11-04");
+  await admin
+    .locator(".attendance-ranks button")
+    .filter({ hasText: "이조교" })
+    .click();
+  dialog = admin.getByRole("dialog");
+  await expect(dialog.locator(".calendar-day")).toHaveCount(7);
+  await dialog.getByRole("button", { name: "월간", exact: true }).click();
+  await expect(dialog.locator(".calendar-day")).toHaveCount(30);
+  await dialog.getByRole("button", { name: /2026-11-02 완료/ }).click();
+  await expect(dialog.locator(".calendar-detail")).toContainText("11:00");
+  await admin.setViewportSize({ width: 375, height: 812 });
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true);
+  await dialog.screenshot({ path: ".tmp/qa-employee-month.png" });
+  await admin.setViewportSize({ width: 1440, height: 1000 });
+  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
+  await admin.locator(".dashboard-details summary").click();
   await expect(
     admin.getByRole("article", { name: "김조교 주간 근무" }),
   ).toContainText("9시간 30분");
@@ -790,8 +817,9 @@ test("operator administration, paired tablet, offline reload and manager access"
   reads.length = 0;
   await admin.clock.runFor(61000);
   await expect
-    .poll(() => reads.filter((path) => path === "/api/admin/records").length)
+    .poll(() => reads.filter((path) => path === "/api/admin/reviews").length)
     .toBeGreaterThan(0);
+  expect(reads).not.toContain("/api/admin/records");
   expect(reads).not.toContain("/api/admin/employees");
   expect(reads).not.toContain("/api/admin/payroll");
   expect(reads).not.toContain("/api/admin/audit");
@@ -810,13 +838,16 @@ test("operator administration, paired tablet, offline reload and manager access"
     .click();
   dialog = admin.getByRole("dialog");
   await dialog.getByLabel("직원", { exact: true }).selectOption(nightId);
-  await dialog.getByLabel("출근 시각 (한국 시간)").fill("2026-10-31T22:00:27");
-  await dialog.getByLabel("퇴근 시각 (한국 시간)").fill("2026-10-31T04:00:27");
+  await dialog.getByLabel("근무일 (한국 시간)").fill("2026-10-31");
+  await dialog.getByLabel("출근 시각 (한국 시간)").fill("220027");
+  await dialog.getByLabel("퇴근 시각 (한국 시간)").fill("040027");
   await dialog
     .getByRole("button", { name: "퇴근을 다음 날로 변경", exact: true })
     .click();
   await expect(
-    dialog.getByText("다음 날 퇴근 · 6시간 · 휴게 공제 전", { exact: true }),
+    dialog.getByText("다음 날 퇴근 · 총 6시간 − 휴게 0분 = 실근무 6시간", {
+      exact: true,
+    }),
   ).toBeVisible();
   await dialog.getByLabel("실제 휴게시간 (분)").fill("30");
   await dialog
@@ -889,12 +920,10 @@ test("operator administration, paired tablet, offline reload and manager access"
   await dialog
     .getByRole("button", { name: "휴게 구간 추가", exact: true })
     .click();
-  await dialog
-    .getByLabel("휴게 1 시작", { exact: true })
-    .fill("2026-11-01T01:00:00");
-  await dialog
-    .getByLabel("휴게 1 종료", { exact: true })
-    .fill("2026-11-01T01:30:00");
+  await dialog.getByLabel("휴게 1 시작 날짜").fill("2026-11-01");
+  await dialog.getByLabel("휴게 1 종료 날짜").fill("2026-11-01");
+  await dialog.getByLabel("휴게 1 시작", { exact: true }).fill("0100");
+  await dialog.getByLabel("휴게 1 종료", { exact: true }).fill("0130");
   await expect(
     dialog.getByText("합계 30분 · 한국 시간 · 최대 10구간", { exact: true }),
   ).toBeVisible();
@@ -909,6 +938,8 @@ test("operator administration, paired tablet, offline reload and manager access"
     },
   ]);
   await admin.getByRole("button", { name: "급여·수당", exact: true }).click();
+  await admin.getByLabel("조회 시작일").fill("2026-11-01");
+  await admin.getByLabel("조회 종료일").fill("2026-11-09");
   const nightRow = admin.getByRole("row").filter({ hasText: "야간 검증" });
   await expect(nightRow).toContainText("21,046원");
   await nightRow
