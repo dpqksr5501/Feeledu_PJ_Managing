@@ -188,9 +188,34 @@ export default {
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (
+      url.protocol === "http:" &&
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    ) {
+      if (request.method !== "GET" && request.method !== "HEAD")
+        return Response.json(
+          { error: "HTTPS 연결이 필요합니다." },
+          {
+            status: 403,
+            headers: { "Cache-Control": "no-store" },
+          },
+        );
+      url.protocol = "https:";
+      return Response.redirect(url.href, 308);
+    }
     if (url.pathname.startsWith("/downloads/"))
       return androidDownload(request, env.ASSETS);
-    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith("/api/")) {
+      const read = request.method === "GET" || request.method === "HEAD";
+      const shell = () =>
+        env.ASSETS.fetch(new Request(new URL("/", url), request));
+      if (read && ["/admin", "/kiosk", "/download"].includes(url.pathname))
+        return shell();
+      const asset = await env.ASSETS.fetch(request);
+      return asset.status === 404 && read && request.mode === "navigate"
+        ? shell()
+        : asset;
+    }
     const headers = new Headers(request.headers);
     headers.set(
       "x-feeledu-client-ip",

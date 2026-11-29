@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 
 const origin = "https://feeledu-attendance.feeledu-pj-managing.workers.dev";
+const firstVisit = await fetch(origin.replace("https:", "http:") + "/admin", {
+  method: "HEAD",
+  redirect: "manual",
+  signal: AbortSignal.timeout(15000),
+});
+assert.ok(
+  [301, 302, 307, 308].includes(firstVisit.status),
+  "Plain HTTP must redirect before serving the login page",
+);
+assert.equal(firstVisit.headers.get("location"), origin + "/admin");
 async function read(path) {
   return fetch(origin + path, {
     redirect: "error",

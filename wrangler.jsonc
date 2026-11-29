@@ -9,8 +9,16 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/downloads/*"],
+    "not_found_handling": "none",
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/admin",
+      "/kiosk",
+      "/download",
+      "/api/*",
+      "/downloads/*",
+    ],
   },
   "durable_objects": {
     "bindings": [{ "name": "ACADEMY", "class_name": "Academy" }],
